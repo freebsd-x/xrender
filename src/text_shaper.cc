@@ -84,11 +84,18 @@ void TextShaper::fillMissing(const std::string& utf8_text, hb_font_t* font, uint
         std::size_t j = i + 1;
         while (j < result.size() && result[j].glyph_index_ == 0) ++j;
 
-        // The byte range of the failed run.
-        uint32_t byte_start = result[i].cluster_;
-        uint32_t byte_end   = (j < result.size())
-                              ? result[j].cluster_
-                              : static_cast<uint32_t>(utf8_text.size());
+        // The byte range of the failed run: from its lowest cluster to the next cluster
+        // above its highest. (Right-to-left text comes back in visual order, clusters
+        // descending: taking the first and the next glyph's cluster as start and end
+        // gave an empty range, and Arabic and Persian were left as missing glyphs.)
+        uint32_t byte_start = result[i].cluster_, run_max = result[i].cluster_;
+        for (std::size_t k = i; k < j; ++k) {
+            byte_start = std::min(byte_start, result[k].cluster_);
+            run_max = std::max(run_max, result[k].cluster_);
+        }
+        uint32_t byte_end = static_cast<uint32_t>(utf8_text.size());
+        for (const ShapedGlyph& g : result)
+            if (g.cluster_ > run_max) byte_end = std::min(byte_end, g.cluster_);
 
         if (byte_start >= byte_end) { i = j; continue; }
 
