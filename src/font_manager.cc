@@ -4,8 +4,10 @@
 #include "xrender/text_shaper.h"
 
 #include <fontconfig/fontconfig.h>
+#include <fontconfig/fcfreetype.h>
 #include <ft2build.h>
 #include FT_FREETYPE_H
+#include FT_TRUETYPE_TABLES_H
 #include FT_MULTIPLE_MASTERS_H
 #include <hb.h>
 #include <hb-ft.h>
@@ -19,6 +21,8 @@
 #include <memory>
 #include <vector>
 #include <mutex>
+#include <unordered_set>
+#include <cstdlib>
 #include <unordered_map>
 #include <utility>
 
@@ -78,10 +82,12 @@ std::unordered_map<FaceKey, FontFace*, FaceKeyHash> g_face_substitutes;
 std::unique_ptr<FontFace> g_emoji_face;
 std::unique_ptr<FontFace> g_last_resort_face;
 bool g_last_resort_tried = false;
-std::unique_ptr<FontFace> g_cjk_face;
-bool g_cjk_tried = false;
-std::unique_ptr<FontFace> g_hangul_face;
-bool g_hangul_tried = false;
+std::unique_ptr<FontFace> g_cjk_face, g_cjk_bold;
+bool g_cjk_tried = false, g_cjk_bold_tried = false;
+std::unique_ptr<FontFace> g_hangul_face, g_hangul_bold;
+bool g_hangul_tried = false, g_hangul_bold_tried = false;
+std::unordered_set<uint32_t> g_bold_faces;   // by id
+std::mutex g_bold_mutex;                     // theirs (faces are loaded with g_mutex held, or not)
 std::mutex                g_mutex;
 std::atomic<uint32_t>     g_next_face_id{1};
 bool                      g_fc_ready{false};
@@ -212,6 +218,10 @@ std::unique_ptr<FontFace> loadFace(const std::string& path,
                                     std::shared_ptr<const std::string> memory = nullptr) noexcept {
     auto f = std::make_unique<FontFace>();
     f->face_id_ = g_next_face_id.fetch_add(1, std::memory_order_relaxed);
+    if (weight >= FontWeight::SemiBold) {
+        std::lock_guard lk(g_bold_mutex);
+        g_bold_faces.insert(f->face_id_);
+    }
 
     if (FT_Init_FreeType(&f->ft_lib_)) {
         std::cerr << "[xrender] FontManager: FT_Init_FreeType failed\n";
@@ -277,6 +287,11 @@ void FontManager::cleanup() noexcept {
     g_cjk_tried = false;
     g_hangul_face.reset();
     g_hangul_tried = false;
+    g_cjk_bold.reset();
+    g_cjk_bold_tried = false;
+    g_hangul_bold.reset();
+    g_hangul_bold_tried = false;
+    g_bold_faces.clear();
     FcFini();
 }
 
@@ -419,7 +434,88 @@ static std::string sansForLanguage(const char* lang) noexcept {
     return path;
 }
 
-FontFace* FontManager::getCjkFace() noexcept {
+// The bold of a font file's family: the file nearest a weight of 700 by its own account
+// (Nanum's ExtraBold tells fontconfig it's Bold).
+static std::string boldOf(const std::string& regular) noexcept {
+    int count = 0;
+    FcPattern* self = FcFreeTypeQuery(reinterpret_cast<const FcChar8*>(regular.c_str()), 0, nullptr, &count);
+    if (!self) return {};
+    FcChar8* family = nullptr;
+    std::string best;
+    int best_off = 151;   // (no lighter than 550, no heavier than 850)
+    FT_Library lib = nullptr;
+    if (FcPatternGetString(self, FC_FAMILY, 0, &family) == FcResultMatch && FT_Init_FreeType(&lib) == 0) {
+        FcPattern* want = FcPatternCreate();
+        FcPatternAddString(want, FC_FAMILY, family);
+        FcObjectSet* what = FcObjectSetBuild(FC_FILE, FC_SLANT, nullptr);
+        if (FcFontSet* set = FcFontList(nullptr, want, what)) {
+            for (int i = 0; i < set->nfont; ++i) {
+                FcChar8* file = nullptr;
+                int slant = 0;
+                if (FcPatternGetString(set->fonts[i], FC_FILE, 0, &file) != FcResultMatch) continue;
+                if (FcPatternGetInteger(set->fonts[i], FC_SLANT, 0, &slant) == FcResultMatch && slant != FC_SLANT_ROMAN) continue;
+                FT_Face face = nullptr;
+                if (FT_New_Face(lib, reinterpret_cast<const char*>(file), 0, &face) != 0) continue;
+                if (const auto* os2 = static_cast<const TT_OS2*>(FT_Get_Sfnt_Table(face, FT_SFNT_OS2))) {
+                    const int off = std::abs(static_cast<int>(os2->usWeightClass) - 700);
+                    if (off < best_off) {
+                        best_off = off;
+                        best = reinterpret_cast<const char*>(file);
+                    }
+                }
+                FT_Done_Face(face);
+            }
+            FcFontSetDestroy(set);
+        }
+        FcObjectSetDestroy(what);
+        FcPatternDestroy(want);
+    }
+    if (lib) FT_Done_FreeType(lib);
+    FcPatternDestroy(self);
+    return best;
+}
+
+bool FontManager::isBold(uint32_t face_id) noexcept {
+    std::lock_guard lk(g_bold_mutex);
+    return g_bold_faces.count(face_id) != 0;
+}
+
+// The bold of the face `regular` opened, kept in `slot`.
+static FontFace* boldFace(const std::string& regular, FT_ULong has, std::unique_ptr<FontFace>& slot, bool& tried) noexcept {
+    {
+        std::lock_guard lk(g_mutex);
+        if (tried) return slot.get();
+    }
+    std::unique_ptr<FontFace> found;
+    if (const std::string path = regular.empty() ? std::string() : boldOf(regular); !path.empty()) {
+        auto face = loadFace(path, FontWeight::Bold, FontStyle::Normal);
+        if (face && face->ft_face_ && FT_Get_Char_Index(face->ft_face_, has) != 0) found = std::move(face);
+    }
+    std::lock_guard lk(g_mutex);
+    if (!tried) {
+        tried = true;
+        slot = std::move(found);
+    }
+    return slot.get();
+}
+static std::string g_cjk_path;   // (what getCjkFace opened)
+
+static const std::string& sansForLanguageOnce(const char* lang) {
+    static const std::string ko = sansForLanguage(lang);
+    return ko;
+}
+
+FontFace* FontManager::getCjkFace(bool bold) noexcept {
+    if (bold) {
+        FontFace* regular = getCjkFace();
+        std::string path;
+        {
+            std::lock_guard lk(g_mutex);
+            path = g_cjk_path;
+        }
+        FontFace* face = boldFace(path, 0x4E2D, g_cjk_bold, g_cjk_bold_tried);
+        return face ? face : regular;
+    }
     {
         std::lock_guard lk(g_mutex);
         if (g_cjk_tried) return g_cjk_face.get();
@@ -428,6 +524,7 @@ FontFace* FontManager::getCjkFace() noexcept {
     // kana and both Japan's and China's ideographs (Noto Sans CJK), else the first with Hangul or
     // ideographs (Nanum: Korean, but Japanese kana would be missing).
     std::unique_ptr<FontFace> found, partial;
+    std::string found_path, partial_path;
     for (const char* lang : {"ko", "ja", "zh-cn", "zh-tw"}) {
         const std::string path = sansForLanguage(lang);
         if (path.empty()) continue;
@@ -440,22 +537,34 @@ FontFace* FontManager::getCjkFace() noexcept {
                    kana = has(0x3042) && has(0x691C) && has(0x753B) && has(0x56F3) && has(0x4EEC) && has(0x8FD9);
         if (hangul && kana && han) {
             found = std::move(face);
+            found_path = path;
             break;
         }
-        if (!partial && (hangul || han)) partial = std::move(face);
+        if (!partial && (hangul || han)) {
+            partial = std::move(face);
+            partial_path = path;
+        }
     }
-    if (!found) found = std::move(partial);
+    if (!found) {
+        found = std::move(partial);
+        found_path = partial_path;
+    }
     std::lock_guard lk(g_mutex);
     if (!g_cjk_tried) {
         g_cjk_tried = true;
         g_cjk_face = std::move(found);
+        g_cjk_path = found_path;
     }
     return g_cjk_face.get();
 }
 
 // Korean text's own fallback: the system's Korean sans (Nanum here), for Hangul and
 // the Hanja beside it; Japanese and Chinese text keeps getCjkFace's.
-FontFace* FontManager::getHangulFace() noexcept {
+FontFace* FontManager::getHangulFace(bool bold) noexcept {
+    if (bold) {
+        FontFace* face = boldFace(sansForLanguageOnce("ko"), 0xAC00, g_hangul_bold, g_hangul_bold_tried);
+        return face ? face : getHangulFace();
+    }
     {
         std::lock_guard lk(g_mutex);
         if (g_hangul_tried) return g_hangul_face.get();
@@ -477,6 +586,11 @@ FontFace* FontManager::faceForId(uint32_t face_id, FontFace* primary) noexcept {
     if (FontFace* e = getEmojiFace(); e && e->face_id_ == face_id) return e;
     if (FontFace* c = getCjkFace(); c && c->face_id_ == face_id) return c;
     if (FontFace* k = getHangulFace(); k && k->face_id_ == face_id) return k;
+    {
+        std::lock_guard lk(g_mutex);   // (those made: not made to be compared with)
+        for (FontFace* b : {g_hangul_bold.get(), g_cjk_bold.get()})
+            if (b && b->face_id_ == face_id) return b;
+    }
     if (FontFace* l = getLastResortFace(); l && l->face_id_ == face_id) return l;
     return primary;
 }

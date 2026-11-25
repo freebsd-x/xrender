@@ -96,8 +96,11 @@ public:
 
     // Korean, Japanese and Chinese text the page's or UI's font lacks: the sans-serif
     // fontconfig gives for Korean (then Japanese, Chinese), or nullptr.
-    [[nodiscard]] static FontFace* getCjkFace() noexcept;
-    [[nodiscard]] static FontFace* getHangulFace() noexcept;   // Korean text's fallback, before getCjkFace's
+    // (`bold`: its family's, if it has one.)
+    [[nodiscard]] static FontFace* getCjkFace(bool bold = false) noexcept;
+    [[nodiscard]] static FontFace* getHangulFace(bool bold = false) noexcept;   // Korean text's fallback, before getCjkFace's
+    // Whether a face was asked for in a bold weight (600 and up): its fallbacks are bold too.
+    [[nodiscard]] static bool isBold(uint32_t face_id) noexcept;
     [[nodiscard]] static bool hasHangul(std::string_view utf8) noexcept;
 
     // The fallback faces glyphs may come from, in order (emoji, CJK, last resort).
