@@ -46,6 +46,7 @@ private:
     void fillMissing(const std::string& utf8_text, hb_font_t* font, uint32_t face_id,
                      std::vector<ShapedGlyph>& result) noexcept;
     hb_buffer_t* hb_buffer_{nullptr};
+    bool in_rtl_split_ = false;   // shaping the pieces of a right-to-left run (shapeRun)
 
     // Shape a text run with a specific font; fills result in-place.
     void shapeRun(const char* utf8, int len, int src_offset,

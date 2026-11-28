@@ -48,6 +48,77 @@ void TextShaper::shapeRun(const char* utf8, int len, int src_offset,
     // Let HarfBuzz auto-detect script and direction (handles Arabic, Hebrew, CJK, etc.).
     hb_buffer_guess_segment_properties(hb_buffer_);
 
+    // Right to left, numbers still read left to right (the bidi algorithm's weak types):
+    // "۱٬۱۰۴٬۰۰۰" in Persian came out "۰۰۰٬۴۰۱٬۱" (wikipedia.org's article counts). Each
+    // run of digits shaped on its own, left to right, the rest right to left; the pieces
+    // in visual order, which is the reverse of theirs.
+    if (hb_buffer_get_direction(hb_buffer_) == HB_DIRECTION_RTL && !in_rtl_split_) {
+        const hb_script_t script = hb_buffer_get_script(hb_buffer_);
+        const auto digitAt = [&](int at, int& size) -> bool {
+            const auto c0 = static_cast<unsigned char>(utf8[at]);
+            if (c0 >= '0' && c0 <= '9') { size = 1; return true; }
+            if (c0 >= 0xD9 && c0 <= 0xDB && at + 1 < len) {   // U+0660-0669, U+06F0-06F9
+                const uint32_t cp = ((c0 & 0x1Fu) << 6) | (static_cast<unsigned char>(utf8[at + 1]) & 0x3Fu);
+                if ((cp >= 0x660 && cp <= 0x669) || (cp >= 0x6F0 && cp <= 0x6F9)) { size = 2; return true; }
+            }
+            return false;
+        };
+        const auto separatorAt = [&](int at, int& size) -> bool {   // , . : and the Arabic ones (U+066B, U+066C)
+            const auto c0 = static_cast<unsigned char>(utf8[at]);
+            if (c0 == ',' || c0 == '.' || c0 == ':') { size = 1; return true; }
+            if (c0 == 0xD9 && at + 1 < len && (static_cast<unsigned char>(utf8[at + 1]) == 0xAB || static_cast<unsigned char>(utf8[at + 1]) == 0xAC)) { size = 2; return true; }
+            return false;
+        };
+        struct Piece { int begin, end; bool digits; };
+        std::vector<Piece> pieces;
+        for (int at = 0; at < len;) {
+            int size = 0;
+            if (digitAt(at, size)) {
+                int end = at + size;
+                while (end < len) {
+                    int s1 = 0, s2 = 0;
+                    if (digitAt(end, s1)) { end += s1; continue; }
+                    if (separatorAt(end, s1) && end + s1 < len && digitAt(end + s1, s2)) { end += s1 + s2; continue; }
+                    break;
+                }
+                pieces.push_back({at, end, true});
+                at = end;
+            } else {
+                int end = at + 1;
+                while (end < len && (static_cast<unsigned char>(utf8[end]) & 0xC0) == 0x80) ++end;   // whole characters
+                if (!pieces.empty() && !pieces.back().digits) pieces.back().end = end;
+                else pieces.push_back({at, end, false});
+                at = end;
+            }
+        }
+        if (pieces.size() > 1 || (pieces.size() == 1 && pieces[0].digits)) {
+            in_rtl_split_ = true;
+            for (auto it = pieces.rbegin(); it != pieces.rend(); ++it) {
+                hb_buffer_clear_contents(hb_buffer_);
+                hb_buffer_add_utf8(hb_buffer_, utf8 + it->begin, it->end - it->begin, 0, it->end - it->begin);
+                hb_buffer_set_direction(hb_buffer_, it->digits ? HB_DIRECTION_LTR : HB_DIRECTION_RTL);
+                hb_buffer_set_script(hb_buffer_, script);
+                hb_buffer_guess_segment_properties(hb_buffer_);
+                hb_shape(font, hb_buffer_, kFeatures, kFeatureCount);
+                unsigned int n = 0;
+                hb_glyph_info_t* gi = hb_buffer_get_glyph_infos(hb_buffer_, &n);
+                hb_glyph_position_t* gp = hb_buffer_get_glyph_positions(hb_buffer_, &n);
+                for (unsigned int i = 0; i < n; ++i)
+                    out.push_back(ShapedGlyph{
+                        .glyph_index_ = gi[i].codepoint,
+                        .face_id_ = face_id,
+                        .x_advance_ = static_cast<float>(gp[i].x_advance) / 64.0f,
+                        .y_advance_ = static_cast<float>(gp[i].y_advance) / 64.0f,
+                        .x_offset_ = static_cast<float>(gp[i].x_offset) / 64.0f,
+                        .y_offset_ = static_cast<float>(gp[i].y_offset) / 64.0f,
+                        .cluster_ = gi[i].cluster + static_cast<uint32_t>(it->begin + src_offset),
+                    });
+            }
+            in_rtl_split_ = false;
+            return;
+        }
+    }
+
     hb_shape(font, hb_buffer_, kFeatures, kFeatureCount);
 
     unsigned int glyph_count = 0;

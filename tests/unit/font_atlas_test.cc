@@ -9,6 +9,9 @@
 #include <filesystem>
 
 #include "xrender/font_atlas.h"
+#include "xrender/text_shaper.h"
+
+#include <hb-ft.h>
 
 #include FT_MODULE_H
 
@@ -122,6 +125,32 @@ TEST(FontAtlas, GlyphsNeverShareSpace) {
         for (size_t j = i + 1; j < boxes.size() && boxes[j].page == boxes[i].page && boxes[j].y0 < boxes[i].y1; ++j)
             if (boxes[j].x0 < boxes[i].x1 && boxes[i].x0 < boxes[j].x1 && boxes[j].y0 < boxes[i].y1 && boxes[i].y0 < boxes[j].y1) ++overlaps;
     EXPECT_EQ(overlaps, 0u);
+    FT_Done_Face(face);
+    FT_Done_FreeType(lib);
+}
+
+TEST(TextShaper, NumbersInRightToLeftTextReadLeftToRight) {
+    // wikipedia.org's Persian article count came out with its digits backwards: a right to
+    // left run's numbers keep their own order (the bidi algorithm's weak types).
+    const char* path = nullptr;
+    for (const char* p : {"/usr/local/share/fonts/dejavu/DejaVuSans.ttf", "/usr/local/share/fonts/noto/NotoSansHebrew-Regular.ttf"})
+        if (std::filesystem::exists(p)) { path = p; break; }
+    if (!path) GTEST_SKIP() << "no font with Hebrew";
+    FT_Library lib;
+    ASSERT_EQ(FT_Init_FreeType(&lib), 0);
+    FT_Face face;
+    ASSERT_EQ(FT_New_Face(lib, path, 0, &face), 0);
+    FT_Set_Pixel_Sizes(face, 0, 48);
+    hb_font_t* font = hb_ft_font_create(face, nullptr);
+    const FT_UInt one = FT_Get_Char_Index(face, '1'), two = FT_Get_Char_Index(face, '2'), alef = FT_Get_Char_Index(face, 0x05D0);
+    if (!one || !two || !alef) GTEST_SKIP() << "font lacks the glyphs";
+    const auto glyphs = TextShaper::getInstance().shapeText("\xD7\x90 12", font, 1, nullptr, 0);   // alef, space, "12"
+    std::vector<uint32_t> ids;
+    for (const ShapedGlyph& g : glyphs) ids.push_back(g.glyph_index_);
+    const auto at = [&](uint32_t id) { return std::find(ids.begin(), ids.end(), id) - ids.begin(); };
+    EXPECT_LT(at(one), at(two));     // "12", not "21"
+    EXPECT_LT(at(two), at(alef));    // and the Hebrew to the right of it
+    hb_font_destroy(font);
     FT_Done_Face(face);
     FT_Done_FreeType(lib);
 }
