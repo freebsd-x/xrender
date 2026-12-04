@@ -212,11 +212,12 @@ TextShaper::shapeText(const std::string& utf8_text,
     const bool missing = std::any_of(result.begin(), result.end(), [](const ShapedGlyph& g) { return g.glyph_index_ == 0; });
     if (missing) {
         const bool bold = FontManager::isBold(primary_face_id);
+        const bool italic = FontManager::isItalic(primary_face_id);
         // Korean text: its own font first (Nanum), then the pan-CJK one for the rest.
         if (korean_first < 0 ? FontManager::hasHangul(utf8_text) : korean_first > 0)
-            if (FontFace* ko = FontManager::getHangulFace(bold))
+            if (FontFace* ko = FontManager::getHangulFace(bold, italic))
                 fillMissing(utf8_text, ko->hb_font_, ko->face_id_, result);
-        if (FontFace* cjk = FontManager::getCjkFace(bold))
+        if (FontFace* cjk = FontManager::getCjkFace(bold, italic))
             fillMissing(utf8_text, cjk->hb_font_, cjk->face_id_, result);
     }
     if (FontFace* last = FontManager::getLastResortFace())

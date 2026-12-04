@@ -18,6 +18,7 @@
 
 #include <atomic>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <vector>
 #include <mutex>
@@ -87,6 +88,7 @@ bool g_cjk_tried = false, g_cjk_bold_tried = false;
 std::unique_ptr<FontFace> g_hangul_face, g_hangul_bold;
 bool g_hangul_tried = false, g_hangul_bold_tried = false;
 std::unordered_set<uint32_t> g_bold_faces;   // by id
+std::unordered_set<uint32_t> g_italic_faces;   // by id: asked for in italic (or oblique)
 std::mutex g_bold_mutex;                     // theirs (faces are loaded with g_mutex held, or not)
 std::mutex                g_mutex;
 std::atomic<uint32_t>     g_next_face_id{1};
@@ -214,13 +216,17 @@ std::shared_ptr<const std::string> readUnderRoot(const std::string& path) noexce
 // From a file, or from memory if there are bytes.
 std::unique_ptr<FontFace> loadFace(const std::string& path,
                                     FontWeight         weight,
-                                    FontStyle          /*style*/,
+                                    FontStyle          style,
                                     std::shared_ptr<const std::string> memory = nullptr) noexcept {
     auto f = std::make_unique<FontFace>();
     f->face_id_ = g_next_face_id.fetch_add(1, std::memory_order_relaxed);
     if (weight >= FontWeight::SemiBold) {
         std::lock_guard lk(g_bold_mutex);
         g_bold_faces.insert(f->face_id_);
+    }
+    if (style != FontStyle::Normal) {
+        std::lock_guard lk(g_bold_mutex);
+        g_italic_faces.insert(f->face_id_);
     }
 
     if (FT_Init_FreeType(&f->ft_lib_)) {
@@ -250,6 +256,13 @@ std::unique_ptr<FontFace> loadFace(const std::string& path,
         }
     }
     FT_Set_Pixel_Sizes(f->ft_face_, 0, static_cast<FT_UInt>(GlyphCache::kRefSize));
+    // Italic asked for and only an upright face to be had (most CJK fonts): slanted, as
+    // browsers synthesize it, about 11 degrees. The face is this key's alone, so the
+    // transform it keeps applies to its glyphs only; advances along x don't change.
+    if (style != FontStyle::Normal && !(f->ft_face_->style_flags & FT_STYLE_FLAG_ITALIC)) {
+        FT_Matrix shear{0x10000, 0x3333, 0, 0x10000};   // x += 0.2 y
+        FT_Set_Transform(f->ft_face_, &shear, nullptr);
+    }
 
     f->hb_font_ = hb_ft_font_create(f->ft_face_, nullptr);
     // Unhinted advances: text is drawn scaled from this reference size, and hinting would
@@ -292,6 +305,7 @@ void FontManager::cleanup() noexcept {
     g_hangul_bold.reset();
     g_hangul_bold_tried = false;
     g_bold_faces.clear();
+    g_italic_faces.clear();
     FcFini();
 }
 
@@ -480,6 +494,47 @@ bool FontManager::isBold(uint32_t face_id) noexcept {
     return g_bold_faces.count(face_id) != 0;
 }
 
+// boldOf, remembered: it reads font files by path, which the sandbox shuts out, and the
+// fallbacks' bolds are found before it (XApplication); their italics may be wanted after.
+static std::string boldPathOf(const std::string& regular) noexcept {
+    static std::mutex mu;
+    static std::map<std::string, std::string> known;
+    {
+        std::lock_guard lk(mu);
+        if (const auto it = known.find(regular); it != known.end()) return it->second;
+    }
+    std::string bold = boldOf(regular);
+    std::lock_guard lk(mu);
+    return known.emplace(regular, std::move(bold)).first->second;
+}
+
+bool FontManager::isItalic(uint32_t face_id) noexcept {
+    std::lock_guard lk(g_bold_mutex);
+    return g_italic_faces.count(face_id) != 0;
+}
+
+// A fallback's italic: the face at `path` (its bold's, if `bold` and there is one) asked
+// for in italic, which slants it (loadFace) when it has no italic of its own. Made once
+// each, when italic text first needs it; nullptr if it can't be had.
+static std::map<std::string, std::unique_ptr<FontFace>> g_slanted;
+static FontFace* slantedFace(std::string path, bool bold, FT_ULong has) noexcept {
+    if (path.empty()) return nullptr;
+    const std::string key = path + (bold ? "\x01b" : "");
+    {
+        std::lock_guard lk(g_mutex);
+        if (const auto it = g_slanted.find(key); it != g_slanted.end()) return it->second.get();
+    }
+    std::unique_ptr<FontFace> found;
+    if (bold) {
+        if (std::string b = boldPathOf(path); !b.empty()) path = std::move(b);
+    }
+    auto face = loadFace(path, bold ? FontWeight::Bold : FontWeight::Regular, FontStyle::Italic);
+    if (face && face->ft_face_ && FT_Get_Char_Index(face->ft_face_, has) != 0) found = std::move(face);
+    std::lock_guard lk(g_mutex);
+    auto [it, ok] = g_slanted.emplace(key, std::move(found));
+    return it->second.get();
+}
+
 // The bold of the face `regular` opened, kept in `slot`.
 static FontFace* boldFace(const std::string& regular, FT_ULong has, std::unique_ptr<FontFace>& slot, bool& tried) noexcept {
     {
@@ -487,7 +542,7 @@ static FontFace* boldFace(const std::string& regular, FT_ULong has, std::unique_
         if (tried) return slot.get();
     }
     std::unique_ptr<FontFace> found;
-    if (const std::string path = regular.empty() ? std::string() : boldOf(regular); !path.empty()) {
+    if (const std::string path = regular.empty() ? std::string() : boldPathOf(regular); !path.empty()) {
         auto face = loadFace(path, FontWeight::Bold, FontStyle::Normal);
         if (face && face->ft_face_ && FT_Get_Char_Index(face->ft_face_, has) != 0) found = std::move(face);
     }
@@ -505,7 +560,17 @@ static const std::string& sansForLanguageOnce(const char* lang) {
     return ko;
 }
 
-FontFace* FontManager::getCjkFace(bool bold) noexcept {
+FontFace* FontManager::getCjkFace(bool bold, bool italic) noexcept {
+    if (italic) {
+        FontFace* upright = getCjkFace(bold);
+        std::string path;
+        {
+            std::lock_guard lk(g_mutex);
+            path = g_cjk_path;
+        }
+        FontFace* face = slantedFace(path, bold, 0x4E2D);
+        return face ? face : upright;
+    }
     if (bold) {
         FontFace* regular = getCjkFace();
         std::string path;
@@ -560,7 +625,12 @@ FontFace* FontManager::getCjkFace(bool bold) noexcept {
 
 // Korean text's own fallback: the system's Korean sans (Nanum here), for Hangul and
 // the Hanja beside it; Japanese and Chinese text keeps getCjkFace's.
-FontFace* FontManager::getHangulFace(bool bold) noexcept {
+FontFace* FontManager::getHangulFace(bool bold, bool italic) noexcept {
+    if (italic) {
+        FontFace* upright = getHangulFace(bold);
+        FontFace* face = upright ? slantedFace(sansForLanguageOnce("ko"), bold, 0xAC00) : nullptr;
+        return face ? face : upright;
+    }
     if (bold) {
         FontFace* face = boldFace(sansForLanguageOnce("ko"), 0xAC00, g_hangul_bold, g_hangul_bold_tried);
         return face ? face : getHangulFace();
@@ -590,6 +660,8 @@ FontFace* FontManager::faceForId(uint32_t face_id, FontFace* primary) noexcept {
         std::lock_guard lk(g_mutex);   // (those made: not made to be compared with)
         for (FontFace* b : {g_hangul_bold.get(), g_cjk_bold.get()})
             if (b && b->face_id_ == face_id) return b;
+        for (const auto& [key, f] : g_slanted)
+            if (f && f->face_id_ == face_id) return f.get();
     }
     if (FontFace* l = getLastResortFace(); l && l->face_id_ == face_id) return l;
     return primary;

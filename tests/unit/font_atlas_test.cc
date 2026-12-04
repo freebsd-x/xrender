@@ -9,6 +9,7 @@
 #include <filesystem>
 
 #include "xrender/font_atlas.h"
+#include "xrender/font_manager.h"
 #include "xrender/text_shaper.h"
 
 #include <hb-ft.h>
@@ -153,4 +154,24 @@ TEST(TextShaper, NumbersInRightToLeftTextReadLeftToRight) {
     hb_font_destroy(font);
     FT_Done_Face(face);
     FT_Done_FreeType(lib);
+}
+
+TEST(FontManager, ItalicWithoutAnItalicFaceIsSlanted) {
+    // megabox.co.kr's italic Korean stood upright: Hangul fonts have no italic, and
+    // browsers slant the upright one. Its fallback's italic is the same font, slanted.
+    FontManager::init();
+    FontFace* upright = FontManager::getHangulFace();
+    if (!upright) GTEST_SKIP() << "no Korean font";
+    FontFace* slanted = FontManager::getHangulFace(false, true);
+    ASSERT_NE(slanted, nullptr);
+    ASSERT_NE(slanted, upright);
+    EXPECT_FALSE(FontManager::isItalic(upright->face_id_));
+    EXPECT_TRUE(FontManager::isItalic(slanted->face_id_));
+    // 'ㅣ' (a vertical stroke): its top leans right of its foot, so the slanted glyph is wider.
+    const auto width = [](FontFace* f) {
+        FT_Load_Glyph(f->ft_face_, FT_Get_Char_Index(f->ft_face_, 0x3163), FT_LOAD_DEFAULT);
+        FT_Render_Glyph(f->ft_face_->glyph, FT_RENDER_MODE_NORMAL);
+        return f->ft_face_->glyph->bitmap.width;
+    };
+    EXPECT_GT(width(slanted), width(upright) + 3);
 }
