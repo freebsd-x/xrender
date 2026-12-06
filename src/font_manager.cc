@@ -448,14 +448,16 @@ static std::string sansForLanguage(const char* lang) noexcept {
     return path;
 }
 
-// The bold of a font file's family: the file nearest a weight of 700 by its own account
-// (Nanum's ExtraBold tells fontconfig it's Bold).
+// The bold of a font file's family: the face named Bold, else the file nearest a weight of
+// 700 by its own account. (Nanum's Bold says it weighs 600 and its ExtraBold 700, and
+// tells fontconfig it's Bold too; Chrome falls back to the Bold, so Korean text in bold
+// came out heavier here: Clien's titles.)
 static std::string boldOf(const std::string& regular) noexcept {
     int count = 0;
     FcPattern* self = FcFreeTypeQuery(reinterpret_cast<const FcChar8*>(regular.c_str()), 0, nullptr, &count);
     if (!self) return {};
     FcChar8* family = nullptr;
-    std::string best;
+    std::string best, named;
     int best_off = 151;   // (no lighter than 550, no heavier than 850)
     FT_Library lib = nullptr;
     if (FcPatternGetString(self, FC_FAMILY, 0, &family) == FcResultMatch && FT_Init_FreeType(&lib) == 0) {
@@ -470,6 +472,7 @@ static std::string boldOf(const std::string& regular) noexcept {
                 if (FcPatternGetInteger(set->fonts[i], FC_SLANT, 0, &slant) == FcResultMatch && slant != FC_SLANT_ROMAN) continue;
                 FT_Face face = nullptr;
                 if (FT_New_Face(lib, reinterpret_cast<const char*>(file), 0, &face) != 0) continue;
+                if (named.empty() && face->style_name && std::string_view(face->style_name) == "Bold") named = reinterpret_cast<const char*>(file);
                 if (const auto* os2 = static_cast<const TT_OS2*>(FT_Get_Sfnt_Table(face, FT_SFNT_OS2))) {
                     const int off = std::abs(static_cast<int>(os2->usWeightClass) - 700);
                     if (off < best_off) {
@@ -486,7 +489,7 @@ static std::string boldOf(const std::string& regular) noexcept {
     }
     if (lib) FT_Done_FreeType(lib);
     FcPatternDestroy(self);
-    return best;
+    return named.empty() ? best : named;
 }
 
 bool FontManager::isBold(uint32_t face_id) noexcept {
