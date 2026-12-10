@@ -81,68 +81,14 @@ bool GlyphCache::allocateTile(uint32_t w, uint32_t h,
 
 // ── SDF computation ───────────────────────────────────────────────────────────
 
-namespace {
-
-// One dimension of the exact squared Euclidean distance transform (Felzenszwalb and
-// Huttenlocher): f in, d out, n samples, with scratch v and z.
-void edt1d(const float* f, float* d, int n, int* v, float* z) {
-    constexpr float kInf = 1e20f;
-    const auto meet = [&](int q, int r) {   // where the parabolas from q and r cross
-        return ((f[q] + static_cast<float>(q) * q) - (f[r] + static_cast<float>(r) * r)) / (2.0f * static_cast<float>(q - r));
-    };
-    int k = 0;
-    v[0] = 0;
-    z[0] = -kInf;
-    z[1] = kInf;
-    for (int q = 1; q < n; ++q) {
-        float s = meet(q, v[k]);
-        while (k > 0 && s <= z[k]) s = meet(q, v[--k]);
-        ++k;
-        v[k] = q;
-        z[k] = s;
-        z[k + 1] = kInf;
-    }
-    k = 0;
-    for (int q = 0; q < n; ++q) {
-        while (z[k + 1] < static_cast<float>(q)) ++k;
-        const float dq = static_cast<float>(q - v[k]);
-        d[q] = dq * dq + f[v[k]];
-    }
-}
-
-// Squared distance from each cell to the nearest cell where `seed` is set.
-void edt2d(const std::vector<uint8_t>& seed, int w, int h, std::vector<float>& out) {
-    constexpr float kInf = 1e20f;
-    out.assign(static_cast<size_t>(w) * h, 0);
-    for (size_t i = 0; i < out.size(); ++i) out[i] = seed[i] ? 0 : kInf;
-    const int n = std::max(w, h);
-    std::vector<float> f(n), d(n), z(n + 1);
-    std::vector<int> v(n);
-    for (int x = 0; x < w; ++x) {
-        bool any = false;
-        for (int y = 0; y < h; ++y) {
-            f[y] = out[static_cast<size_t>(y) * w + x];
-            any = any || f[y] == 0;
-        }
-        if (!any) continue;   // no seed in this column: it stays at "far"
-        edt1d(f.data(), d.data(), h, v.data(), z.data());
-        for (int y = 0; y < h; ++y) out[static_cast<size_t>(y) * w + x] = d[y];
-    }
-    for (int y = 0; y < h; ++y) {
-        float* row = out.data() + static_cast<size_t>(y) * w;
-        if (std::all_of(row, row + w, [](float v) { return v >= kInf; })) continue;
-        std::copy(row, row + w, f.begin());
-        edt1d(f.data(), d.data(), w, v.data(), z.data());
-        std::copy(d.begin(), d.begin() + w, row);
-    }
-}
-
-}  // namespace
-
 // The glyph's coverage, upsampled kUp times (bilinear) and cut at half, places its edges
-// to a fraction of a pixel; exact distance transforms of that, inside and out, sampled
-// at each output pixel's centre, give a field whose edges are the curves', not stair
-// steps of whole reference pixels.
+// to a fraction of a pixel; the exact distance from each output pixel's centre to the
+// nearest edge, its sign by which side it's on, gives a field whose edges are the
+// curves', not stair steps of whole reference pixels.
+//
+// A distance past `spread` pixels is as good as any further one (the field ends there),
+// so only cells that near are looked at, and only from the centres: a page's first paint
+// makes hundreds of these, and a transform of every fine cell was most of that.
 std::vector<uint8_t> GlyphCache::computeSdf(const FT_Bitmap* bitmap,
                                               int spread) const noexcept {
     const int src_w = static_cast<int>(bitmap->width);
@@ -154,82 +100,101 @@ std::vector<uint8_t> GlyphCache::computeSdf(const FT_Bitmap* bitmap,
 
     const bool bgra = bitmap->pixel_mode == FT_PIXEL_MODE_BGRA;
     const bool mono = bitmap->pixel_mode == FT_PIXEL_MODE_MONO;
-    // Coverage with a pixel of nothing around it, so sampling needs no bounds checks.
-    const int cw = src_w + 2, ch = src_h + 2;
-    std::vector<float> cov(static_cast<size_t>(cw) * ch, 0.0f);
+    // Coverage with nothing around it, as far as sampling goes: no bounds checks there.
+    const int pad = spread + 1;
+    const int cw = src_w + pad * 2;
+    std::vector<float> cov(static_cast<size_t>(cw) * (src_h + 2), 0.0f);   // (a row above and one below)
     for (int y = 0; y < src_h; ++y) {
         const uint8_t* row = bitmap->buffer + static_cast<ptrdiff_t>(y) * bitmap->pitch;
+        float* dst = cov.data() + static_cast<size_t>(y + 1) * cw + pad;
         for (int x = 0; x < src_w; ++x)
-            cov[static_cast<size_t>(y + 1) * cw + x + 1] =
-                mono ? ((row[x >> 3] & (0x80 >> (x & 7))) ? 1.0f : 0.0f) : (bgra ? row[x * 4 + 3] : row[x]) / 255.0f;
+            dst[x] = mono ? ((row[x >> 3] & (0x80 >> (x & 7))) ? 1.0f : 0.0f) : (bgra ? row[x * 4 + 3] : row[x]) / 255.0f;
     }
-    const auto coverage = [&](int x, int y) -> float {
-        if (x < -1 || x > src_w || y < -1 || y > src_h) return 0.0f;
-        return cov[static_cast<size_t>(y + 1) * cw + x + 1];
-    };
 
-    constexpr int kUp = 3;   // ~0.08 px from the outline; 4 is barely closer and half again slower
+    // ~0.08 px from the outline; 4 is barely closer and dearer. Odd, so that an output
+    // pixel's centre is a fine cell's.
+    constexpr int kUp = 3;
     const int hw = out_w * kUp, hh = out_h * kUp;
     // Fine cell centres in source pixel coordinates, between pixel centres.
     const auto fine = [&](int i) { return (static_cast<float>(i) + 0.5f) / kUp - static_cast<float>(spread) - 0.5f; };
     // Each source row upsampled across once; then each fine row is a mix of two of them.
-    std::vector<float> across(static_cast<size_t>(ch) * hw);
-    std::vector<int> col0(hw);
-    std::vector<float> colf(hw);
+    std::vector<float> across(static_cast<size_t>(src_h + 2) * hw);
     for (int x = 0; x < hw; ++x) {
         const float sx = fine(x);
-        col0[x] = static_cast<int>(std::floor(sx));
-        colf[x] = sx - static_cast<float>(col0[x]);
+        const int x0 = static_cast<int>(std::floor(sx));
+        const float f = sx - static_cast<float>(x0);
+        const float* from = cov.data() + x0 + pad;
+        float* dst = across.data() + x;
+        for (int sy = 0; sy < src_h + 2; ++sy, from += cw, dst += hw) *dst = from[0] * (1 - f) + from[1] * f;
     }
-    for (int sy = -1; sy <= src_h; ++sy) {
-        float* dst = across.data() + static_cast<size_t>(sy + 1) * hw;
-        for (int x = 0; x < hw; ++x) dst[x] = coverage(col0[x], sy) * (1 - colf[x]) + coverage(col0[x] + 1, sy) * colf[x];
-    }
-    std::vector<uint8_t> inside(static_cast<size_t>(hw) * hh);
+    // Which side of the edge each fine cell is on, with a cell's margin round them that
+    // repeats the nearest (no edge there).
+    const int bw = hw + 2;
+    std::vector<uint8_t> inside(static_cast<size_t>(bw) * (hh + 2), 0);
+    const std::vector<float> none(static_cast<size_t>(hw), 0.0f);
     for (int y = 0; y < hh; ++y) {
         const float sy = fine(y);
         const int y0 = static_cast<int>(std::floor(sy));
         const float fy = sy - static_cast<float>(y0);
-        uint8_t* row = inside.data() + static_cast<size_t>(y) * hw;
-        if (y0 + 1 < -1 || y0 > src_h) { std::fill(row, row + hw, 0); continue; }
-        const float* a0 = y0 >= -1 ? across.data() + static_cast<size_t>(y0 + 1) * hw : nullptr;
-        const float* a1 = y0 + 1 <= src_h ? across.data() + static_cast<size_t>(y0 + 2) * hw : nullptr;
+        if (y0 + 1 < -1 || y0 > src_h) continue;
+        uint8_t* row = inside.data() + static_cast<size_t>(y + 1) * bw + 1;
+        const float* a0 = y0 >= -1 ? across.data() + static_cast<size_t>(y0 + 1) * hw : none.data();
+        const float* a1 = y0 + 1 <= src_h ? across.data() + static_cast<size_t>(y0 + 2) * hw : none.data();
+        for (int x = 0; x < hw; ++x) row[x] = a0[x] * (1 - fy) + a1[x] * fy >= 0.5f;
+        row[-1] = row[0];
+        row[hw] = row[hw - 1];
+    }
+    std::copy_n(inside.data() + bw, bw, inside.data());
+    std::copy_n(inside.data() + static_cast<size_t>(hh) * bw, bw, inside.data() + static_cast<size_t>(hh + 1) * bw);
+
+    // How far up or down each cell's nearest boundary cell is (one next to a cell of the
+    // other side), no further than `reach`: by a sweep down and one up.
+    const int reach = spread * kUp;
+    const auto far = static_cast<uint8_t>(reach + 1);
+    std::vector<uint8_t> rise(static_cast<size_t>(hw) * hh);
+    for (int y = 0; y < hh; ++y) {
+        const uint8_t* v = inside.data() + static_cast<size_t>(y + 1) * bw + 1;
+        uint8_t* dst = rise.data() + static_cast<size_t>(y) * hw;
         for (int x = 0; x < hw; ++x) {
-            const float c = (a0 ? a0[x] : 0.0f) * (1 - fy) + (a1 ? a1[x] : 0.0f) * fy;
-            row[x] = c >= 0.5f;
+            const bool edge = ((v[x] ^ v[x - 1]) | (v[x] ^ v[x + 1]) | (v[x] ^ v[x - bw]) | (v[x] ^ v[x + bw])) != 0;
+            dst[x] = edge ? 0 : far;
+        }
+        if (y > 0)
+            for (int x = 0; x < hw; ++x) dst[x] = std::min<uint8_t>(dst[x], static_cast<uint8_t>(dst[x - hw] + 1));
+    }
+    for (int y = hh - 2; y >= 0; --y) {
+        uint8_t* dst = rise.data() + static_cast<size_t>(y) * hw;
+        for (int x = 0; x < hw; ++x) dst[x] = std::min<uint8_t>(dst[x], static_cast<uint8_t>(dst[x + hw] + 1));
+    }
+
+    // What each squared distance (in fine cells) comes to in the field, inside and out.
+    // (0.5: to the edge beyond the nearest boundary cell.)
+    const int most = reach * reach;
+    std::vector<uint8_t> field(static_cast<size_t>(most + 1) * 2);
+    for (int d2 = 0; d2 <= most; ++d2) {
+        const float d = std::sqrt(static_cast<float>(d2)) + 0.5f;
+        for (int side = 0; side < 2; ++side) {
+            const float dist = (side ? d : -d) / kUp;   // in output pixels, positive inside
+            const float normalised = (dist / static_cast<float>(spread)) * 0.5f + 0.5f;
+            field[static_cast<size_t>(d2) * 2 + side] = static_cast<uint8_t>(std::clamp(normalised * 255.0f, 0.0f, 255.0f));
         }
     }
-    // The boundary: cells next to one of the other side. One transform from them; the
-    // side gives the sign. The edge runs between a boundary cell and its neighbour.
-    std::vector<uint8_t> boundary(inside.size(), 0);
-    for (int y = 0; y < hh; ++y)
-        for (int x = 0; x < hw; ++x) {
-            const uint8_t v = inside[static_cast<size_t>(y) * hw + x];
-            const bool edge = (x > 0 && inside[static_cast<size_t>(y) * hw + x - 1] != v) ||
-                              (x + 1 < hw && inside[static_cast<size_t>(y) * hw + x + 1] != v) ||
-                              (y > 0 && inside[static_cast<size_t>(y - 1) * hw + x] != v) ||
-                              (y + 1 < hh && inside[static_cast<size_t>(y + 1) * hw + x] != v);
-            boundary[static_cast<size_t>(y) * hw + x] = edge;
-        }
-    std::vector<float> to_edge;
-    edt2d(boundary, hw, hh, to_edge);
-
-    // Each output pixel: the fine cells nearest its centre (two each way when kUp is even).
-    const int c0 = (kUp - 1) / 2, c1 = kUp / 2;
-    const float taps = static_cast<float>((c1 - c0 + 1) * (c1 - c0 + 1));
     for (int oy = 0; oy < out_h; ++oy) {
+        const int y = oy * kUp + kUp / 2;
+        const uint8_t* up = rise.data() + static_cast<size_t>(y) * hw;
+        const uint8_t* in = inside.data() + static_cast<size_t>(y + 1) * bw + 1;
+        uint8_t* dst = out.data() + static_cast<size_t>(oy) * out_w;
         for (int ox = 0; ox < out_w; ++ox) {
-            float sum = 0;
-            for (int dy = c0; dy <= c1; ++dy)
-                for (int dx = c0; dx <= c1; ++dx) {
-                    const size_t i = static_cast<size_t>(oy * kUp + dy) * hw + static_cast<size_t>(ox * kUp + dx);
-                    const float d = std::sqrt(to_edge[i]) + 0.5f;   // to the edge beyond the nearest boundary cell
-                    sum += inside[i] ? d : -d;
-                }
-            const float dist = (sum / taps) / kUp;   // in output pixels, positive inside
-            const float normalised = (dist / static_cast<float>(spread)) * 0.5f + 0.5f;
-            out[static_cast<size_t>(oy) * out_w + ox] =
-                static_cast<uint8_t>(std::clamp(normalised * 255.0f, 0.0f, 255.0f));
+            const int x = ox * kUp + kUp / 2;
+            int best = std::min(most, up[x] * up[x]);
+            // Out to either side, until even a boundary cell straight across is further.
+            for (int dx = 1; dx * dx < best; ++dx) {
+                int rise_there = far;
+                if (x - dx >= 0) rise_there = up[x - dx];
+                if (x + dx < hw) rise_there = std::min<int>(rise_there, up[x + dx]);
+                best = std::min(best, dx * dx + rise_there * rise_there);
+            }
+            dst[ox] = field[static_cast<size_t>(best) * 2 + in[x]];
         }
     }
     return out;
