@@ -6,7 +6,12 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <string>
+
+#include <unistd.h>
 
 #include "xrender/font_atlas.h"
 #include "xrender/font_manager.h"
@@ -184,4 +189,31 @@ TEST(FontManager, ItalicWithoutAnItalicFaceIsSlanted) {
         return f->ft_face_->glyph->bitmap.width;
     };
     EXPECT_GT(width(slanted), width(upright) + 3);
+}
+
+// A machine without an emoji font: looked for once, not at every glyph drawn (the login
+// screen spent a tenth of a CPU on it, and a sandboxed app was refused the files each time).
+TEST(FontManager, AMissingEmojiFontIsLookedForOnce) {
+    if (!std::filesystem::exists("/usr/local/share/fonts/dejavu/DejaVuSans.ttf")) GTEST_SKIP() << "no test font";
+    const auto conf = std::filesystem::temp_directory_path() / ("fbx-no-emoji-" + std::to_string(::getpid()) + ".conf");
+    std::ofstream(conf) << "<?xml version=\"1.0\"?><!DOCTYPE fontconfig SYSTEM \"fonts.dtd\">"
+                           "<fontconfig><dir>/usr/local/share/fonts/dejavu</dir></fontconfig>";
+    const char* was = std::getenv("FONTCONFIG_FILE");
+    const std::string old = was ? was : "";
+    FontManager::cleanup();
+    ::setenv("FONTCONFIG_FILE", conf.c_str(), 1);
+    FontManager::init();
+
+    testing::internal::CaptureStderr();
+    for (int i = 0; i < 5; ++i) EXPECT_EQ(FontManager::getEmojiFace(), nullptr);
+    const std::string said = testing::internal::GetCapturedStderr();
+    size_t times = 0;
+    for (size_t at = 0; (at = said.find("no emoji font", at)) != std::string::npos; ++at) ++times;
+    EXPECT_EQ(times, 1u);
+
+    FontManager::cleanup();
+    if (was) ::setenv("FONTCONFIG_FILE", old.c_str(), 1);
+    else ::unsetenv("FONTCONFIG_FILE");
+    FontManager::init();
+    std::filesystem::remove(conf);
 }
