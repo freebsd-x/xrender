@@ -148,9 +148,9 @@ std::string resolveViaFontconfig(const std::string& family,
 }
 
 // Try to set a variable font weight axis so we get intermediate weights
-// (e.g. Medium=500) from a single variable font file.
+// (e.g. Medium=500) from a single variable font file; and its optical size, if asked.
 void applyVariableWeight(FT_Library lib, FT_Face face,
-                          hb_font_t* hbf, FontWeight weight) noexcept {
+                          hb_font_t* hbf, FontWeight weight, float optical_size = 0) noexcept {
     if (!FT_HAS_MULTIPLE_MASTERS(face)) return;
 
     FT_MM_Var* mm = nullptr;
@@ -166,6 +166,10 @@ void applyVariableWeight(FT_Library lib, FT_Face face,
             // Clamp to axis range.
             req = std::max(mm->axis[i].minimum, std::min(mm->axis[i].maximum, req));
             coords[i] = req;
+            changed = true;
+        } else if (optical_size > 0 && mm->axis[i].tag == FT_MAKE_TAG('o','p','s','z')) {
+            const auto req = static_cast<FT_Fixed>(optical_size * 65536.0f);
+            coords[i] = std::max(mm->axis[i].minimum, std::min(mm->axis[i].maximum, req));
             changed = true;
         }
     }
@@ -217,7 +221,8 @@ std::shared_ptr<const std::string> readUnderRoot(const std::string& path) noexce
 std::unique_ptr<FontFace> loadFace(const std::string& path,
                                     FontWeight         weight,
                                     FontStyle          style,
-                                    std::shared_ptr<const std::string> memory = nullptr) noexcept {
+                                    std::shared_ptr<const std::string> memory = nullptr,
+                                    float optical_size = 0) noexcept {
     auto f = std::make_unique<FontFace>();
     f->face_id_ = g_next_face_id.fetch_add(1, std::memory_order_relaxed);
     if (weight >= FontWeight::SemiBold) {
@@ -269,7 +274,7 @@ std::unique_ptr<FontFace> loadFace(const std::string& path,
     // round each advance to a whole pixel of it, an error every glyph at every size repeats.
     hb_ft_font_set_load_flags(f->hb_font_, FT_LOAD_NO_HINTING);
 
-    applyVariableWeight(f->ft_lib_, f->ft_face_, f->hb_font_, weight);
+    applyVariableWeight(f->ft_lib_, f->ft_face_, f->hb_font_, weight, optical_size);
 
     return f;
 }
@@ -350,7 +355,8 @@ FontFace* FontManager::addMemoryFace(const std::string& family,
                                       FontWeight weight,
                                       FontStyle style,
                                       std::shared_ptr<const std::string> bytes,
-                                      FontWeight variable_weight) noexcept {
+                                      FontWeight variable_weight,
+                                      float optical_size) noexcept {
     if (!bytes || bytes->empty()) return nullptr;
     const FaceKey key{family, weight, style};
     {
@@ -358,7 +364,7 @@ FontFace* FontManager::addMemoryFace(const std::string& family,
         const auto it = g_face_cache.find(key);
         if (it != g_face_cache.end()) return it->second.get();
     }
-    auto face = loadFace({}, variable_weight, style, std::move(bytes));
+    auto face = loadFace({}, variable_weight, style, std::move(bytes), optical_size);
     if (!face) return nullptr;
     std::lock_guard lk(g_mutex);
     auto [it, ok] = g_face_cache.emplace(key, std::move(face));

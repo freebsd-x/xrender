@@ -79,12 +79,14 @@ public:
     // A face from bytes in memory (woff, woff2, ttf, otf), found afterwards by getFace with
     // this family, weight and style. Null if it can't be opened. `variable_weight` is what
     // a variable font is set to. Nothing but FreeType looks at the bytes, which may be
-    // anything: a web page's, say.
+    // anything: a web page's, say. `optical_size`: what its optical-size axis (opsz) is
+    // set to, if it has one and this isn't 0.
     [[nodiscard]] static FontFace* addMemoryFace(const std::string& family,
                                                  FontWeight weight,
                                                  FontStyle style,
                                                  std::shared_ptr<const std::string> bytes,
-                                                 FontWeight variable_weight) noexcept;
+                                                 FontWeight variable_weight,
+                                                 float optical_size = 0) noexcept;
 
     // Returns the emoji fallback face (Noto Color Emoji / similar), or nullptr.
     [[nodiscard]] static FontFace* getEmojiFace() noexcept;
