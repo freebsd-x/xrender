@@ -1,7 +1,8 @@
 # ── sdk/xrender — 2D rendering subcomponent ───────────────────────────────────
 # Included via subdir('sdk/xrender') from the root meson.build.
 # Expects the following variables to exist in the parent scope:
-#   freetype_dep, harfbuzz_dep, fontconfig_dep, libpng_dep, vulkan_dep, gtest_dep
+#   freetype_dep, harfbuzz_dep, fontconfig_dep, libpng_dep, libjpeg_dep,
+#   vulkan_dep, gtest_dep
 # Exports:
 #   libxrender  — static_library target
 #   xrender_dep — declare_dependency wrapping libxrender
@@ -26,13 +27,13 @@ xrender_inc = include_directories(
 libxrender = static_library('xrender',
   xrender_app_srcs,
   include_directories : xrender_inc,
-  dependencies        : [freetype_dep, harfbuzz_dep, fontconfig_dep, libpng_dep, vulkan_dep, dependency('threads')],
+  dependencies        : [freetype_dep, harfbuzz_dep, fontconfig_dep, libpng_dep, libjpeg_dep, vulkan_dep, dependency('threads')],
 )
 
 xrender_dep = declare_dependency(
   link_with           : libxrender,
   include_directories : xrender_inc,
-  dependencies        : [freetype_dep, harfbuzz_dep, fontconfig_dep, libpng_dep, vulkan_dep, dependency('threads')],
+  dependencies        : [freetype_dep, harfbuzz_dep, fontconfig_dep, libpng_dep, libjpeg_dep, vulkan_dep, dependency('threads')],
 )
 
 # ── meson unit tests ──────────────────────────────────────────────────────────
@@ -43,6 +44,13 @@ if gtest_dep.found()
   test('xrender svg_engine',
     executable('xrender_svg_engine_test',
       'tests/unit/svg_engine_test.cc',
+      include_directories : xrender_inc,
+      dependencies        : [gtest_dep, xrender_dep]),
+    suite : 'unit')
+  # JPEG pictures: colours, orientation, sizes, damaged files.
+  test('xrender image_decoder',
+    executable('xrender_image_decoder_test',
+      'tests/unit/image_decoder_test.cc',
       include_directories : xrender_inc,
       dependencies        : [gtest_dep, xrender_dep]),
     suite : 'unit')

@@ -1,9 +1,14 @@
 #include "xrender/image_decoder.h"
+#include "xrender/exif_orientation.h"
 #include "xrender/svg_engine.h"
 #include <png.h>
+#include <algorithm>
+#include <csetjmp>
 #include <iostream>
 #include <cstdio>
+#include <jpeglib.h>   // (after cstdio: it uses FILE)
 #include <fstream>
+#include <cstring>
 #include <filesystem>
 #include <unordered_map>
 
@@ -20,6 +25,99 @@ struct CachedImage {
     ImageData data;
 };
 std::unordered_map<std::string, CachedImage> g_decode_cache;
+// A bigger one (a photo: a wallpaper, seldom decoded twice) isn't kept.
+constexpr std::size_t kCacheableBytes = 16u << 20;
+
+// By its first bytes, whatever the file is called.
+bool isJpeg(const std::string& path) noexcept {
+    FILE* fp = std::fopen(path.c_str(), "rb");
+    if (!fp) return false;
+    uint8_t b[3]{};
+    const bool yes = std::fread(b, 1, 3, fp) == 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF;
+    std::fclose(fp);
+    return yes;
+}
+
+struct JpegError {
+    jpeg_error_mgr base;   // first: libjpeg hands back a pointer to it
+    jmp_buf jump;
+};
+void jpegFail(j_common_ptr c) { std::longjmp(reinterpret_cast<JpegError*>(c->err)->jump, 1); }
+// A small file can hold thousands of passes over a large picture.
+void jpegProgress(j_common_ptr c) {
+    if (c->is_decompressor && reinterpret_cast<j_decompress_ptr>(c)->input_scan_number > 200) jpegFail(c);
+}
+
+// The pixels into `out`. libjpeg leaves by longjmp when the file is damaged, so
+// nothing here may need destroying: what does is the caller's.
+bool readJpeg(FILE* fp, ImageData& out, int& orientation) noexcept {
+    constexpr uint64_t kMaxPixels = 100'000'000;
+    constexpr JDIMENSION kMaxSide = 4096;
+    jpeg_decompress_struct c;
+    JpegError err;
+    jpeg_progress_mgr progress{};
+    c.err = jpeg_std_error(&err.base);
+    err.base.error_exit = jpegFail;
+    err.base.output_message = [](j_common_ptr) {};
+    if (setjmp(err.jump)) {
+        jpeg_destroy_decompress(&c);
+        return false;
+    }
+    jpeg_create_decompress(&c);
+    progress.progress_monitor = jpegProgress;
+    c.progress = &progress;
+    jpeg_stdio_src(&c, fp);
+    jpeg_save_markers(&c, JPEG_APP0 + 1, 0xFFFF);
+    (void)jpeg_read_header(&c, TRUE);
+    if (uint64_t{c.image_width} * c.image_height > kMaxPixels) jpegFail(reinterpret_cast<j_common_ptr>(&c));
+    for (auto m = c.marker_list; m; m = m->next)
+        if (m->marker == JPEG_APP0 + 1 && orientation == 1) orientation = exifOrientation(m->data, m->data_length);
+
+    c.out_color_space = JCS_EXT_RGBA;
+    c.scale_denom = 8;
+    for (c.scale_num = 8;; --c.scale_num) {   // eighths, which the decoding does by itself
+        jpeg_calc_output_dimensions(&c);
+        if (c.scale_num == 1 || std::max(c.output_width, c.output_height) <= kMaxSide) break;
+    }
+    if (std::max(c.output_width, c.output_height) > 2 * kMaxSide) jpegFail(reinterpret_cast<j_common_ptr>(&c));
+
+    (void)jpeg_start_decompress(&c);
+    out.width_ = c.output_width;
+    out.height_ = c.output_height;
+    out.pixels_.resize(std::size_t{out.width_} * out.height_ * 4);
+    while (c.output_scanline < c.output_height) {
+        JSAMPROW row = out.pixels_.data() + std::size_t{c.output_scanline} * out.width_ * 4;
+        (void)jpeg_read_scanlines(&c, &row, 1);
+    }
+    (void)jpeg_finish_decompress(&c);
+    jpeg_destroy_decompress(&c);
+    return true;
+}
+
+// The picture the right way up (EXIF's 2 to 8).
+ImageData turned(const ImageData& in, int orientation) {
+    const uint32_t w = in.width_, h = in.height_;
+    const bool sideways = orientation >= 5;
+    ImageData out{std::vector<uint8_t>(in.pixels_.size()), sideways ? h : w, sideways ? w : h};
+    for (uint32_t y = 0; y < out.height_; ++y) {
+        for (uint32_t x = 0; x < out.width_; ++x) {
+            uint32_t sx = x, sy = y;
+            switch (orientation) {
+                case 2: sx = w - 1 - x;                 break;
+                case 3: sx = w - 1 - x; sy = h - 1 - y; break;
+                case 4:                 sy = h - 1 - y; break;
+                case 5: sx = y;         sy = x;         break;
+                case 6: sx = y;         sy = h - 1 - x; break;
+                case 7: sx = w - 1 - y; sy = h - 1 - x; break;
+                case 8: sx = w - 1 - y; sy = x;         break;
+                default: break;
+            }
+            std::memcpy(&out.pixels_[(std::size_t{y} * out.width_ + x) * 4],
+                        &in.pixels_[(std::size_t{sy} * w + sx) * 4], 4);
+        }
+    }
+    return out;
+}
 } // namespace
 
 std::expected<ImageData, std::error_code> ImageDecoder::decode(const std::string& path, uint32_t target_w, uint32_t target_h) noexcept {
@@ -36,8 +134,9 @@ std::expected<ImageData, std::error_code> ImageDecoder::decode(const std::string
 
     std::filesystem::path p(path);
     auto res = (p.extension() == ".svg") ? decodeSvg(path, target_w, target_h)
+             : isJpeg(path)              ? decodeJpeg(path)
                                          : decodePng(path);
-    if (res && !ec) {
+    if (res && !ec && res->pixels_.size() <= kCacheableBytes) {
         g_decode_cache[key] = CachedImage{mtime, res.value()};
     }
     return res;
@@ -108,6 +207,19 @@ std::expected<ImageData, std::error_code> ImageDecoder::decodePng(const std::str
         .width_ = static_cast<uint32_t>(width),
         .height_ = static_cast<uint32_t>(height)
     };
+}
+
+std::expected<ImageData, std::error_code> ImageDecoder::decodeJpeg(const std::string& path) noexcept {
+    FILE* fp = std::fopen(path.c_str(), "rb");
+    if (!fp) return std::unexpected(std::make_error_code(std::errc::no_such_file_or_directory));
+    ImageData img{};
+    int orientation = 1;
+    const bool ok = readJpeg(fp, img, orientation);
+    std::fclose(fp);
+    if (!ok) return std::unexpected(std::make_error_code(std::errc::io_error));
+    if (orientation != 1) img = turned(img, orientation);
+    std::cout << "[xrender] Decoded JPEG: " << path << " (" << img.width_ << "x" << img.height_ << ")\n";
+    return img;
 }
 
 std::expected<ImageData, std::error_code> ImageDecoder::decodeSvg(const std::string& path, uint32_t target_w, uint32_t target_h) noexcept {
