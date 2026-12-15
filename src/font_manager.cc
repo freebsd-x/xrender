@@ -81,6 +81,7 @@ struct FaceKeyHash {
 std::unordered_map<FaceKey, std::unique_ptr<FontFace>, FaceKeyHash> g_face_cache;
 std::unordered_map<FaceKey, FontFace*, FaceKeyHash> g_face_substitutes;
 std::unique_ptr<FontFace> g_emoji_face;
+bool g_emoji_tried = false;   // (none installed: not looked for again at every glyph)
 std::unique_ptr<FontFace> g_last_resort_face;
 bool g_last_resort_tried = false;
 std::unique_ptr<FontFace> g_cjk_face, g_cjk_bold;
@@ -299,6 +300,7 @@ void FontManager::cleanup() noexcept {
     std::lock_guard lk(g_mutex);
     g_face_cache.clear();
     g_emoji_face.reset();
+    g_emoji_tried = false;
     g_last_resort_face.reset();
     g_last_resort_tried = false;
     g_cjk_face.reset();
@@ -374,7 +376,7 @@ FontFace* FontManager::addMemoryFace(const std::string& family,
 FontFace* FontManager::getEmojiFace() noexcept {
     {
         std::lock_guard lk(g_mutex);
-        if (g_emoji_face) return g_emoji_face.get();
+        if (g_emoji_tried) return g_emoji_face.get();
     }
 
     // Try common emoji font families in priority order. The color-emoji fonts
@@ -402,13 +404,17 @@ FontFace* FontManager::getEmojiFace() noexcept {
             continue;
 
         std::lock_guard lk(g_mutex);
+        if (g_emoji_tried) return g_emoji_face.get();   // (another thread was first)
+        g_emoji_tried = true;
         g_emoji_face = std::move(face);
         std::cout << "[xrender] FontManager: emoji font loaded: " << path << "\n";
         return g_emoji_face.get();
     }
 
-    std::cerr << "[xrender] FontManager: no emoji font found on system.\n";
-    return nullptr;
+    std::lock_guard lk(g_mutex);
+    if (!g_emoji_tried) std::cerr << "[xrender] FontManager: no emoji font found on system.\n";
+    g_emoji_tried = true;
+    return g_emoji_face.get();
 }
 
 FontFace* FontManager::getLastResortFace() noexcept {
