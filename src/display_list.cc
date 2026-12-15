@@ -61,6 +61,48 @@ void DisplayList::scaleAlphaFrom(size_t from_index, float factor) noexcept {
     }
 }
 
+void DisplayList::scaleGeometry(float s) noexcept {
+    if (s == 1.0f || !(s > 0.0f)) return;
+    using fbx::shared::CommandType;
+    for (const auto& cmd : commands_) {
+        if (cmd.data_size_ == 0) continue;
+        uint8_t* p = data_buffer_.data() + cmd.data_offset_;
+        switch (cmd.type_) {
+            case CommandType::DrawRect: {
+                auto* r = reinterpret_cast<fbx::shared::RectData*>(p);
+                r->x_ *= s; r->y_ *= s; r->width_ *= s; r->height_ *= s;
+                r->border_radius_ *= s; r->shadow_blur_ *= s;
+                break;
+            }
+            case CommandType::DrawText: {
+                auto* t = reinterpret_cast<fbx::shared::TextData*>(p);
+                t->x_ *= s; t->y_ *= s; t->font_size_ *= s;
+                break;
+            }
+            case CommandType::DrawImage: {
+                auto* i = reinterpret_cast<fbx::shared::ImageData*>(p);
+                i->x_ *= s; i->y_ *= s; i->width_ *= s; i->height_ *= s;
+                break;
+            }
+            case CommandType::SetScissor: {
+                auto* c = reinterpret_cast<fbx::shared::ScissorData*>(p);
+                c->x_ *= s; c->y_ *= s; c->width_ *= s; c->height_ *= s;
+                break;
+            }
+            case CommandType::DrawPath: {
+                auto* d = reinterpret_cast<fbx::shared::PathData*>(p);
+                d->x_ *= s; d->y_ *= s;
+                if (cmd.data_size_ < sizeof(*d) + uint64_t{d->num_ops_} * sizeof(fbx::shared::PathOp)) break;
+                auto* op = reinterpret_cast<fbx::shared::PathOp*>(d + 1);
+                for (uint32_t k = 0; k < d->num_ops_; ++k)
+                    for (float& v : op[k].points_) v *= s;
+                break;
+            }
+            default: break;   // colours and resets: nothing to scale
+        }
+    }
+}
+
 void DisplayList::transformRectColors(size_t from, size_t to,
                                       void (*fn)(float& r, float& g, float& b, float a)) noexcept {
     to = std::min(to, commands_.size());

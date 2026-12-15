@@ -41,6 +41,11 @@ public:
     void transformRectColors(size_t from, size_t to,
                              void (*fn)(float& r, float& g, float& b, float a)) noexcept;
 
+    // Multiply every position and size by `s` (and with them corner radii, shadow
+    // blurs and font sizes): a list laid out in logical pixels, drawn on a display
+    // with s device pixels to each (HiDPI).
+    void scaleGeometry(float s) noexcept;
+
     void clear() noexcept;
 
 private:
