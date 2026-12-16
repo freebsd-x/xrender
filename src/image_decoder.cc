@@ -25,6 +25,9 @@ struct CachedImage {
     ImageData data;
 };
 std::unordered_map<std::string, CachedImage> g_decode_cache;
+// The text of each drawing read: a sandboxed app can't open it again when the display's
+// scale changes and it's to be drawn larger.
+std::unordered_map<std::string, std::string> g_svg_text;
 // A bigger one (a photo: a wallpaper, seldom decoded twice) isn't kept.
 constexpr std::size_t kCacheableBytes = 16u << 20;
 
@@ -225,13 +228,16 @@ std::expected<ImageData, std::error_code> ImageDecoder::decodeJpeg(const std::st
 std::expected<ImageData, std::error_code> ImageDecoder::decodeSvg(const std::string& path, uint32_t target_w, uint32_t target_h) noexcept {
     std::ifstream file(path);
     if (!file.is_open()) {
+        if (const auto read = g_svg_text.find(path); read != g_svg_text.end())
+            return SvgEngine::decode(read->second, target_w, target_h);
         return std::unexpected(std::make_error_code(std::errc::no_such_file_or_directory));
     }
 
     std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
     std::cout << "[xrender] Loading custom SvgEngine for: " << path << "\n";
-    
-    return SvgEngine::decode(content, target_w, target_h);
+    auto drawn = SvgEngine::decode(content, target_w, target_h);
+    if (drawn && content.size() <= 1u << 20) g_svg_text[path] = std::move(content);
+    return drawn;
 }
 
 } // namespace fbx::xrender
