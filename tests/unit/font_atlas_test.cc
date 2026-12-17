@@ -75,6 +75,16 @@ TEST(FontAtlas, DistanceFieldsFollowTheOutline) {
     FT_Done_FreeType(lib);
 }
 
+#if defined(__has_feature)
+#  if __has_feature(address_sanitizer)
+constexpr bool kChecked = true;   // a sanitizer build, many times slower
+#  else
+constexpr bool kChecked = false;
+#  endif
+#else
+constexpr bool kChecked = false;
+#endif
+
 TEST(FontAtlas, MakingGlyphsIsQuick) {
     const char* path = findFont();
     if (!path) GTEST_SKIP() << "no test font";
@@ -89,7 +99,7 @@ TEST(FontAtlas, MakingGlyphsIsQuick) {
     std::printf("94 glyphs in %.1f ms\n", ms);
     // ~30 alone; loose, for the suite runs tests side by side: it catches a slowdown many
     // times over, not noise.
-    EXPECT_LT(ms, 200.0);
+    EXPECT_LT(ms, kChecked ? 4000.0 : 200.0);
     FT_Done_Face(face);
     FT_Done_FreeType(lib);
 }
