@@ -1,6 +1,7 @@
 // The glyph atlas's distance fields, against FreeType's own (measured to the outline
 // itself): close to it, and quick to make.
 
+#include <fontconfig/fontconfig.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -202,6 +203,12 @@ TEST(FontManager, AMissingEmojiFontIsLookedForOnce) {
     const std::string old = was ? was : "";
     FontManager::cleanup();
     ::setenv("FONTCONFIG_FILE", conf.c_str(), 1);
+    // Made here: fontconfig may keep what it read first, after the other tests.
+    FcConfig* only = FcConfigCreate();
+    ASSERT_TRUE(FcConfigParseAndLoad(only, reinterpret_cast<const FcChar8*>(conf.c_str()), FcTrue));
+    ASSERT_TRUE(FcConfigBuildFonts(only));
+    ASSERT_TRUE(FcConfigSetCurrent(only));
+    FcConfigDestroy(only);   // (the current one's held by fontconfig)
     FontManager::init();
 
     testing::internal::CaptureStderr();
