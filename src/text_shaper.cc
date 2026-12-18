@@ -189,8 +189,82 @@ void TextShaper::fillMissing(const std::string& utf8_text, hb_font_t* font, uint
 
 }
 
+std::vector<TextShaper::Range> TextShaper::emojiIn(std::string_view s) noexcept {
+    struct Char { size_t at; uint32_t c; };
+    std::vector<Char> text;
+    bool any = false;
+    for (size_t i = 0; i < s.size();) {
+        const auto b = static_cast<unsigned char>(s[i]);
+        const size_t n = b < 0x80 ? 1 : b < 0xE0 ? 2 : b < 0xF0 ? 3 : 4;
+        uint32_t c = n == 1 ? b : b & (0xFFu >> (n + 1));
+        for (size_t k = 1; k < n && i + k < s.size(); ++k) c = c << 6 | (static_cast<unsigned char>(s[i + k]) & 0x3Fu);
+        text.push_back({i, c});
+        any |= (c >= 0x1F000 && c < 0x1FB00) || c == 0xFE0F || c == 0x20E3;
+        i += n;
+    }
+    std::vector<Range> out;
+    if (!any) return out;
+    const auto at = [&](size_t i) { return i < text.size() ? text[i].c : 0u; };
+    const auto flag = [](uint32_t c) { return c >= 0x1F1E6 && c <= 0x1F1FF; };
+    for (size_t i = 0; i < text.size();) {
+        const uint32_t c = at(i);
+        const bool keycap = at(i + 1) == 0x20E3 || (at(i + 1) == 0xFE0F && at(i + 2) == 0x20E3);
+        const bool one = (c >= 0x1F000 && c < 0x1FB00 && at(i + 1) != 0xFE0E) || (c >= 0xA9 && at(i + 1) == 0xFE0F) || keycap;
+        if (!one) { ++i; continue; }
+        size_t j = i + 1;
+        if (flag(c) && flag(at(j))) ++j;
+        for (;;) {
+            const uint32_t d = at(j);
+            if (d == 0xFE0F || d == 0x20E3 || (d >= 0x1F3FB && d <= 0x1F3FF) || (d >= 0xE0020 && d <= 0xE007F)) ++j;
+            else if (d == 0x200D && j + 1 < text.size()) j += 2;
+            else break;
+        }
+        const size_t end = j < text.size() ? text[j].at : s.size();
+        if (!out.empty() && out.back().end == text[i].at) out.back().end = end;
+        else out.push_back({text[i].at, end});
+        i = j;
+    }
+    return out;
+}
+
+// Emoji of several characters go to their font whole: a text font has the joiner between
+// them, and split there a family came out as three people. (Not in a text that's read from
+// the right, whose pieces aren't in this order.)
 std::vector<ShapedGlyph>
-TextShaper::shapeText(const std::string& utf8_text,
+TextShaper::shapeText(const std::string& utf8_text, hb_font_t* primary_font, uint32_t primary_face_id,
+                      hb_font_t* emoji_font, uint32_t emoji_face_id, int korean_first) noexcept {
+    std::vector<Range> emoji;
+    if (primary_font && emoji_font && emoji_font != primary_font && (utf8_text.find('\xF0') != utf8_text.npos || utf8_text.find('\xEF') != utf8_text.npos || utf8_text.find('\xE2') != utf8_text.npos)) {
+        emoji = emojiIn(utf8_text);
+        if (std::any_of(utf8_text.begin(), utf8_text.end(), [](char c) { const auto b = static_cast<unsigned char>(c); return b >= 0xD6 && b <= 0xDF; })) emoji.clear();
+    }
+    if (emoji.empty()) return shapePlain(utf8_text, primary_font, primary_face_id, emoji_font, emoji_face_id, korean_first);
+    std::vector<ShapedGlyph> out;
+    const auto plain = [&](size_t from, size_t to) {
+        if (from >= to) return;
+        for (auto g : shapePlain(utf8_text.substr(from, to - from), primary_font, primary_face_id, emoji_font, emoji_face_id, korean_first)) {
+            g.cluster_ += static_cast<uint32_t>(from);
+            out.push_back(g);
+        }
+    };
+    size_t at = 0;
+    for (const Range& r : emoji) {
+        plain(at, r.begin);
+        const size_t had = out.size();
+        shapeRun(utf8_text.data() + r.begin, static_cast<int>(r.end - r.begin), static_cast<int>(r.begin), emoji_font, emoji_face_id, out);
+        // One that font hasn't: from whichever has it.
+        if (std::any_of(out.begin() + static_cast<ptrdiff_t>(had), out.end(), [](const ShapedGlyph& g) { return g.glyph_index_ == 0; })) {
+            out.resize(had);
+            plain(r.begin, r.end);
+        }
+        at = r.end;
+    }
+    plain(at, utf8_text.size());
+    return out;
+}
+
+std::vector<ShapedGlyph>
+TextShaper::shapePlain(const std::string& utf8_text,
                        hb_font_t*         primary_font,
                        uint32_t           primary_face_id,
                        hb_font_t*         emoji_font,
@@ -208,6 +282,8 @@ TextShaper::shapeText(const std::string& utf8_text,
 
     // Glyphs the primary font lacks: re-shape each run of them with the emoji
     // face, then whatever is still missing with the last-resort face.
+    if (FontManager::hasIcons(utf8_text))
+        if (FontFace* icons = FontManager::getIconFace()) fillMissing(utf8_text, icons->hb_font_, icons->face_id_, result);
     fillMissing(utf8_text, emoji_font, emoji_face_id, result);
     const bool missing = std::any_of(result.begin(), result.end(), [](const ShapedGlyph& g) { return g.glyph_index_ == 0; });
     if (missing) {
@@ -219,6 +295,8 @@ TextShaper::shapeText(const std::string& utf8_text,
                 fillMissing(utf8_text, ko->hb_font_, ko->face_id_, result);
         if (FontFace* cjk = FontManager::getCjkFace(bold, italic))
             fillMissing(utf8_text, cjk->hb_font_, cjk->face_id_, result);
+        if (FontFace* signs = FontManager::getSymbolFace())
+            fillMissing(utf8_text, signs->hb_font_, signs->face_id_, result);
     }
     if (FontFace* last = FontManager::getLastResortFace())
         fillMissing(utf8_text, last->hb_font_, last->face_id_, result);

@@ -42,7 +42,14 @@ public:
     // Process-wide singleton (created on first call).
     [[nodiscard]] static TextShaper& getInstance() noexcept;
 
+    // Where the emoji are in a text, as byte ranges: each whole, with what makes one of
+    // several characters (a family, a flag, a skin tone, a keycap).
+    struct Range { size_t begin, end; };
+    [[nodiscard]] static std::vector<Range> emojiIn(std::string_view utf8) noexcept;
+
 private:
+    std::vector<ShapedGlyph> shapePlain(const std::string& utf8_text, hb_font_t* primary_font, uint32_t primary_face_id,
+                                        hb_font_t* emoji_font, uint32_t emoji_face_id, int korean_first) noexcept;
     void fillMissing(const std::string& utf8_text, hb_font_t* font, uint32_t face_id,
                      std::vector<ShapedGlyph>& result) noexcept;
     hb_buffer_t* hb_buffer_{nullptr};

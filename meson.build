@@ -17,6 +17,10 @@ xrender_app_srcs = files(
   'src/svg_engine.cc',
 )
 
+# FreeBSD-X's own icons: drawn from icons/icons.txt into a font that's built in. Their names
+# for the code are in shared/icons.h (icon_font --header). xrender_icons comes from
+# core/xserver/build_common, whose compositor has it too.
+
 # Include dirs (paths relative to sdk/xrender/)
 xrender_inc = include_directories(
   'include',
@@ -25,7 +29,7 @@ xrender_inc = include_directories(
 )
 
 libxrender = static_library('xrender',
-  xrender_app_srcs,
+  xrender_app_srcs, xrender_icons,
   include_directories : xrender_inc,
   dependencies        : [freetype_dep, harfbuzz_dep, fontconfig_dep, libpng_dep, libjpeg_dep, vulkan_dep, dependency('threads')],
 )
@@ -53,6 +57,14 @@ if gtest_dep.found()
       'tests/unit/image_decoder_test.cc',
       include_directories : xrender_inc,
       dependencies        : [gtest_dep, xrender_dep]),
+    suite : 'unit')
+  # The built-in icons; emoji; no signs in the interface that need a font.
+  test('xrender icons',
+    executable('xrender_icons_test',
+      'tests/unit/icons_test.cc',
+      include_directories : xrender_inc,
+      dependencies        : [gtest_dep, xrender_dep]),
+    env   : {'FBX_SOURCE' : meson.project_source_root()},
     suite : 'unit')
   # Draw lists scaled to a HiDPI display.
   test('xrender display_list',

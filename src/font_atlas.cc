@@ -14,17 +14,19 @@ namespace fbx::xrender {
 
 // ── Factory ──────────────────────────────────────────────────────────────────
 
-std::unique_ptr<GlyphCache> GlyphCache::create() noexcept {
+std::unique_ptr<GlyphCache> GlyphCache::create(bool colour) noexcept {
     auto cache = std::unique_ptr<GlyphCache>(new GlyphCache());
+    cache->colour_ = colour;
     cache->addPage();
     return cache;
 }
 
 // ── Page management ───────────────────────────────────────────────────────────
 
-void GlyphCache::addPage() noexcept {
+void GlyphCache::addPage(bool colour) noexcept {
     AtlasPage pg;
-    pg.bitmap.assign(kPageSize * kPageSize, 0u);
+    pg.colour = colour;
+    pg.bitmap.assign(static_cast<size_t>(pg.side()) * pg.side() * (colour ? 4 : 1), 0u);
     pg.cursor_x  = 1;
     pg.cursor_y  = 1;
     pg.row_height = 0;
@@ -33,16 +35,18 @@ void GlyphCache::addPage() noexcept {
 
 bool GlyphCache::allocateTile(uint32_t w, uint32_t h,
                                uint32_t& out_x, uint32_t& out_y,
-                               uint32_t& out_page) noexcept {
+                               uint32_t& out_page, bool colour) noexcept {
+    const uint32_t side = colour ? kColourPageSize : kPageSize;
     // Try fitting in an existing page.
     for (uint32_t pi = 0; pi < static_cast<uint32_t>(pages_.size()); ++pi) {
         AtlasPage& pg = pages_[pi];
+        if (pg.colour != colour) continue;
 
         uint32_t x = pg.cursor_x;
         uint32_t y = pg.cursor_y;
         uint32_t row_height = pg.row_height;
 
-        if (x + w + 1 >= kPageSize) {
+        if (x + w + 1 >= side) {
             // Wrap to next row.
             x = 1;
             y = pg.cursor_y + pg.row_height + 1;
@@ -52,7 +56,7 @@ bool GlyphCache::allocateTile(uint32_t w, uint32_t h,
         // This page is full. (Nothing about it changes: the row height used to be zeroed
         // here, so the next glyph's "next row" began inside the last one and drew over
         // the glyphs there.)
-        if (y + h + 1 >= kPageSize) continue;
+        if (y + h + 1 >= side) continue;
 
         pg.row_height = std::max(row_height, h);
         pg.cursor_x = x + w + 1;
@@ -63,12 +67,12 @@ bool GlyphCache::allocateTile(uint32_t w, uint32_t h,
     }
 
     // All existing pages are full — add a new one.
-    if (w + 2 >= kPageSize || h + 2 >= kPageSize) {
+    if (w + 2 >= side || h + 2 >= side) {
         std::cerr << "[xrender] GlyphCache: glyph too large for a single page.\n";
         return false;
     }
 
-    addPage();
+    addPage(colour);
     uint32_t pi = static_cast<uint32_t>(pages_.size()) - 1;
     AtlasPage& pg = pages_[pi];
     out_x = pg.cursor_x;
@@ -212,6 +216,7 @@ bool GlyphCache::addGlyph(FT_Face ft_face,
                            uint32_t glyph_id) noexcept {
     // Already cached (even if it was an empty/missing glyph).
     if (metrics_.count({face_id, glyph_id})) return true;
+    if (FT_HAS_COLOR(ft_face)) return addColourGlyph(ft_face, face_id, glyph_id);
 
     FT_Set_Pixel_Sizes(ft_face, 0, static_cast<FT_UInt>(kRefSize));
 
@@ -246,6 +251,8 @@ bool GlyphCache::addGlyph(FT_Face ft_face,
         }
     }
 
+    pg.dirty = true;
+
     // Store metrics (normalised to page size).
     float ps = static_cast<float>(kPageSize);
     metrics_[{face_id, glyph_id}] = GlyphMetric{
@@ -262,6 +269,85 @@ bool GlyphCache::addGlyph(FT_Face ft_face,
     };
 
     dirty_ = true;
+    return true;
+}
+
+// A colour emoji: a picture, of the one size its font has, made smaller to be kept. (Where
+// colours aren't wanted: its shape, as a distance field.)
+bool GlyphCache::addColourGlyph(FT_Face ft_face, uint32_t face_id, uint32_t glyph_id) noexcept {
+    auto& metric = metrics_[{face_id, glyph_id}];              // (nothing, if it can't be had)
+    metric = GlyphMetric{};
+    float ppem = kRefSize;
+    if (FT_IS_SCALABLE(ft_face)) FT_Set_Pixel_Sizes(ft_face, 0, static_cast<FT_UInt>(kRefSize));
+    else if (ft_face->num_fixed_sizes > 0 && FT_Select_Size(ft_face, 0) == 0) ppem = static_cast<float>(ft_face->available_sizes[0].y_ppem) / 64.0f;
+    if (FT_Load_Glyph(ft_face, glyph_id, FT_LOAD_COLOR) != 0) return true;
+    if (ft_face->glyph->format != FT_GLYPH_FORMAT_BITMAP && FT_Render_Glyph(ft_face->glyph, FT_RENDER_MODE_NORMAL) != 0) return true;
+    const FT_Bitmap& bm = ft_face->glyph->bitmap;
+    if (bm.width == 0 || bm.rows == 0 || bm.width > 1024 || bm.rows > 1024 || ppem <= 0) return true;
+    const bool picture = bm.pixel_mode == FT_PIXEL_MODE_BGRA;
+    if (!picture && bm.pixel_mode != FT_PIXEL_MODE_GRAY) return true;
+    const bool colour = colour_ && picture;
+    const int channels = picture ? 4 : 1;
+
+    // Smaller: each pixel the mean of those it covers.
+    const uint32_t most = colour ? kColourTile : static_cast<uint32_t>(std::lround(static_cast<float>(bm.rows) * kRefSize / ppem));
+    const uint32_t h = std::min(bm.rows, std::max(1u, most)), w = std::max(1u, std::min(bm.width, (bm.width * h + bm.rows / 2) / bm.rows));
+    std::vector<uint8_t> small(static_cast<size_t>(w) * h * channels);
+    for (uint32_t y = 0; y < h; ++y) {
+        const float y0 = static_cast<float>(y) * bm.rows / h, y1 = static_cast<float>(y + 1) * bm.rows / h;
+        for (uint32_t x = 0; x < w; ++x) {
+            const float x0 = static_cast<float>(x) * bm.width / w, x1 = static_cast<float>(x + 1) * bm.width / w;
+            float sum[4]{}, area = 0;
+            for (auto sy = static_cast<uint32_t>(y0); sy < bm.rows && static_cast<float>(sy) < y1; ++sy) {
+                const float fy = std::min(y1, static_cast<float>(sy + 1)) - std::max(y0, static_cast<float>(sy));
+                const uint8_t* row = bm.buffer + static_cast<ptrdiff_t>(sy) * bm.pitch;
+                for (auto sx = static_cast<uint32_t>(x0); sx < bm.width && static_cast<float>(sx) < x1; ++sx) {
+                    const float a = fy * (std::min(x1, static_cast<float>(sx + 1)) - std::max(x0, static_cast<float>(sx)));
+                    for (int c = 0; c < channels; ++c) sum[c] += a * row[sx * static_cast<uint32_t>(channels) + static_cast<uint32_t>(c)];
+                    area += a;
+                }
+            }
+            for (int c = 0; c < channels; ++c)
+                small[(static_cast<size_t>(y) * w + x) * channels + c] = static_cast<uint8_t>(std::lround(area > 0 ? sum[c] / area : 0));
+        }
+    }
+
+    const float by = kRefSize / ppem;                          // the font's size to the atlas's
+    const float left = static_cast<float>(ft_face->glyph->bitmap_left) * by, top = static_cast<float>(ft_face->glyph->bitmap_top) * by;
+    float width = static_cast<float>(bm.width) * by, height = static_cast<float>(bm.rows) * by, pad = 0;
+    uint32_t tw = w, th = h;
+    if (!colour) {
+        FT_Bitmap shape{};
+        shape.width = w; shape.rows = h;
+        shape.pitch = static_cast<int>(w) * channels;
+        shape.buffer = small.data();
+        shape.pixel_mode = static_cast<unsigned char>(picture ? FT_PIXEL_MODE_BGRA : FT_PIXEL_MODE_GRAY);
+        small = computeSdf(&shape, kSdfSpread);
+        tw += kSdfSpread * 2; th += kSdfSpread * 2;
+        pad = static_cast<float>(kSdfSpread);
+        width = static_cast<float>(tw); height = static_cast<float>(th);
+    }
+    uint32_t tx = 0, ty = 0, tp = 0;
+    if (!allocateTile(tw, th, tx, ty, tp, colour)) return false;
+    auto& pg = pages_[tp];
+    const size_t bytes = colour ? 4 : 1;
+    for (uint32_t y = 0; y < th; ++y)
+        std::copy_n(small.data() + y * tw * bytes, tw * bytes, pg.bitmap.data() + ((static_cast<size_t>(ty) + y) * pg.side() + tx) * bytes);
+    pg.dirty = dirty_ = true;
+    const float side = static_cast<float>(pg.side());
+    metric = GlyphMetric{
+        .advance_x_ = static_cast<float>(ft_face->glyph->advance.x >> 6) * by,
+        .bearing_x_ = left - pad,
+        .bearing_y_ = top + pad,
+        .width_ = width,
+        .height_ = height,
+        .atlas_u_ = static_cast<float>(tx) / side,
+        .atlas_v_ = static_cast<float>(ty) / side,
+        .atlas_u2_ = static_cast<float>(tx + tw) / side,
+        .atlas_v2_ = static_cast<float>(ty + th) / side,
+        .page_ = tp,
+        .colour_ = colour,
+    };
     return true;
 }
 
@@ -336,7 +422,7 @@ void GlyphCache::addGlyphs(FT_Face ft_face, uint32_t face_id, const std::vector<
     std::vector<uint32_t> todo;
     for (const uint32_t g : glyph_ids)
         if (!metrics_.count({face_id, g}) && std::find(todo.begin(), todo.end(), g) == todo.end()) todo.push_back(g);
-    if (todo.size() < kParallelFrom) {
+    if (todo.size() < kParallelFrom || FT_HAS_COLOR(ft_face)) {
         for (const uint32_t g : todo) addGlyph(ft_face, face_id, g);
         return;
     }
@@ -381,6 +467,7 @@ void GlyphCache::addGlyphs(FT_Face ft_face, uint32_t face_id, const std::vector<
         uint32_t tx, ty, tp;
         if (!allocateTile(sdfW, sdfH, tx, ty, tp)) return;
         auto& pg = pages_[tp];
+        pg.dirty = true;
         for (uint32_t row = 0; row < sdfH; ++row)
             std::copy_n(r.sdf.data() + static_cast<size_t>(row) * sdfW, sdfW, pg.bitmap.data() + (ty + row) * kPageSize + tx);
         metrics_[{face_id, r.glyph}] = GlyphMetric{

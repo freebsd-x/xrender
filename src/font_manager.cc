@@ -11,6 +11,7 @@
 #include FT_MULTIPLE_MASTERS_H
 #include <hb.h>
 #include <hb-ft.h>
+#include <hb-ot.h>
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -261,6 +262,18 @@ std::unique_ptr<FontFace> loadFace(const std::string& path,
             return nullptr;
         }
     }
+    if (!FT_IS_SCALABLE(f->ft_face_)) {
+        // Pictures of one size (Noto Color Emoji): its advances are the font's own, for the
+        // size all text is laid out at; GlyphCache makes the pictures smaller.
+        if (f->ft_face_->num_fixed_sizes == 0 || FT_Select_Size(f->ft_face_, 0) != 0) return nullptr;
+        hb_face_t* hb = hb_ft_face_create_referenced(f->ft_face_);
+        f->hb_font_ = hb_font_create(hb);
+        hb_face_destroy(hb);
+        hb_ot_font_set_funcs(f->hb_font_);
+        const int scale = static_cast<int>(GlyphCache::kRefSize) * 64;
+        hb_font_set_scale(f->hb_font_, scale, scale);
+        return f;
+    }
     FT_Set_Pixel_Sizes(f->ft_face_, 0, static_cast<FT_UInt>(GlyphCache::kRefSize));
     // Italic asked for and only an upright face to be had (most CJK fonts): slanted, as
     // browsers synthesize it, about 11 degrees. The face is this key's alone, so the
@@ -371,6 +384,34 @@ FontFace* FontManager::addMemoryFace(const std::string& family,
     std::lock_guard lk(g_mutex);
     auto [it, ok] = g_face_cache.emplace(key, std::move(face));
     return it->second.get();
+}
+
+// The icons (icons/icons.txt), built in: drawn the same whatever fonts there are.
+static constexpr unsigned char kIconFont[] = {
+#include "icon_font.inc"
+};
+
+FontFace* FontManager::getIconFace() noexcept {
+    static FontFace* face = [] {
+        static const auto bytes = std::make_shared<const std::string>(reinterpret_cast<const char*>(kIconFont), sizeof(kIconFont));
+        return addMemoryFace("FreeBSD-X Icons", FontWeight::Regular, FontStyle::Normal, bytes, FontWeight::Regular);
+    }();
+    return face;
+}
+
+bool FontManager::hasIcons(std::string_view utf8) noexcept { return utf8.find("\xF4\x8F") != utf8.npos; }
+
+FontFace* FontManager::getSymbolFace() noexcept {
+    static FontFace* face = []() -> FontFace* {
+        for (const char* family : {"Noto Sans Symbols 2", "Noto Sans Symbols"}) {
+            const std::string path = resolveViaFontconfig(family, FontWeight::Regular, FontStyle::Normal);
+            auto f = path.empty() ? nullptr : loadFace(path, FontWeight::Regular, FontStyle::Normal);
+            // (Fontconfig has something else for a family that isn't there.)
+            if (f && f->ft_face_ && FT_Get_Char_Index(f->ft_face_, 0x1F5B4) != 0) return f.release();
+        }
+        return nullptr;
+    }();
+    return face;
 }
 
 FontFace* FontManager::getEmojiFace() noexcept {
@@ -668,7 +709,9 @@ FontFace* FontManager::getHangulFace(bool bold, bool italic) noexcept {
 }
 
 FontFace* FontManager::faceForId(uint32_t face_id, FontFace* primary) noexcept {
+    if (FontFace* i = getIconFace(); i && i->face_id_ == face_id) return i;
     if (FontFace* e = getEmojiFace(); e && e->face_id_ == face_id) return e;
+    if (FontFace* s = getSymbolFace(); s && s->face_id_ == face_id) return s;
     if (FontFace* c = getCjkFace(); c && c->face_id_ == face_id) return c;
     if (FontFace* k = getHangulFace(); k && k->face_id_ == face_id) return k;
     {

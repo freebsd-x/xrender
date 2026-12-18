@@ -88,6 +88,13 @@ public:
                                                  FontWeight variable_weight,
                                                  float optical_size = 0) noexcept;
 
+    // FreeBSD-X's own icons (shared/icons.h), built in; and whether text has any.
+    [[nodiscard]] static FontFace* getIconFace() noexcept;
+    [[nodiscard]] static bool hasIcons(std::string_view utf8) noexcept;
+
+    // Signs neither text nor emoji fonts have (Noto Sans Symbols 2), or nullptr.
+    [[nodiscard]] static FontFace* getSymbolFace() noexcept;
+
     // Returns the emoji fallback face (Noto Color Emoji / similar), or nullptr.
     [[nodiscard]] static FontFace* getEmojiFace() noexcept;
 

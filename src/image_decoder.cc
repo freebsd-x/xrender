@@ -145,28 +145,20 @@ std::expected<ImageData, std::error_code> ImageDecoder::decode(const std::string
     return res;
 }
 
-std::expected<ImageData, std::error_code> ImageDecoder::decodePng(const std::string& path) noexcept {
-    FILE* fp = std::fopen(path.c_str(), "rb");
-    if (!fp) {
-        return std::unexpected(std::make_error_code(std::errc::no_such_file_or_directory));
-    }
-
+namespace {
+// A PNG's pixels, from an open file (closed by the caller).
+std::expected<ImageData, std::error_code> pngFrom(FILE* fp) noexcept {
     png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
-    if (!png) {
-        std::fclose(fp);
-        return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
-    }
+    if (!png) return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
 
     png_infop info = png_create_info_struct(png);
     if (!info) {
         png_destroy_read_struct(&png, nullptr, nullptr);
-        std::fclose(fp);
         return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
     }
 
     if (setjmp(png_jmpbuf(png))) {
         png_destroy_read_struct(&png, &info, nullptr);
-        std::fclose(fp);
         return std::unexpected(std::make_error_code(std::errc::io_error));
     }
 
@@ -175,6 +167,11 @@ std::expected<ImageData, std::error_code> ImageDecoder::decodePng(const std::str
 
     int width = png_get_image_width(png, info);
     int height = png_get_image_height(png, info);
+    // (A small file can say it's a huge picture: as for a JPEG.)
+    if (width <= 0 || height <= 0 || uint64_t(width) * uint64_t(height) > 100'000'000u) {
+        png_destroy_read_struct(&png, &info, nullptr);
+        return std::unexpected(std::make_error_code(std::errc::file_too_large));
+    }
     png_byte color_type = png_get_color_type(png, info);
     png_byte bit_depth = png_get_bit_depth(png, info);
 
@@ -201,15 +198,40 @@ std::expected<ImageData, std::error_code> ImageDecoder::decodePng(const std::str
     png_read_image(png, row_pointers.data());
 
     png_destroy_read_struct(&png, &info, nullptr);
-    std::fclose(fp);
-
-    std::cout << "[xrender] Decoded PNG: " << path << " (" << width << "x" << height << ")\n";
 
     return ImageData{
         .pixels_ = std::move(pixels),
         .width_ = static_cast<uint32_t>(width),
         .height_ = static_cast<uint32_t>(height)
     };
+}
+}  // namespace
+
+std::expected<ImageData, std::error_code> ImageDecoder::decodePng(const std::string& path) noexcept {
+    FILE* fp = std::fopen(path.c_str(), "rb");
+    if (!fp) return std::unexpected(std::make_error_code(std::errc::no_such_file_or_directory));
+    auto img = pngFrom(fp);
+    std::fclose(fp);
+    if (img) std::cout << "[xrender] Decoded PNG: " << path << " (" << img->width_ << "x" << img->height_ << ")\n";
+    return img;
+}
+
+std::expected<ImageData, std::error_code> ImageDecoder::decodeBytes(const std::string& bytes) noexcept {
+    if (bytes.size() < 8) return std::unexpected(std::make_error_code(std::errc::invalid_argument));
+    FILE* fp = ::fmemopen(const_cast<char*>(bytes.data()), bytes.size(), "rb");
+    if (!fp) return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
+    const auto u = [&](size_t i) { return static_cast<unsigned char>(bytes[i]); };
+    std::expected<ImageData, std::error_code> out = std::unexpected(std::make_error_code(std::errc::invalid_argument));
+    if (u(0) == 0xFF && u(1) == 0xD8 && u(2) == 0xFF) {
+        ImageData img{};
+        int orientation = 1;
+        if (readJpeg(fp, img, orientation)) out = orientation != 1 ? turned(img, orientation) : std::move(img);
+        else out = std::unexpected(std::make_error_code(std::errc::io_error));
+    } else if (u(0) == 0x89 && bytes.compare(1, 3, "PNG") == 0) {
+        out = pngFrom(fp);
+    }
+    std::fclose(fp);
+    return out;
 }
 
 std::expected<ImageData, std::error_code> ImageDecoder::decodeJpeg(const std::string& path) noexcept {

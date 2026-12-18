@@ -29,6 +29,7 @@ struct GlyphMetric {
     float atlas_u2_;  // Bottom-right U
     float atlas_v2_;  // Bottom-right V
     uint32_t page_;   // Atlas page index (for multi-page support)
+    bool colour_ = false;   // a picture (a colour emoji), on a page of its own kind: not to be tinted
 };
 
 // Key that uniquely identifies a glyph across all loaded faces.
@@ -56,7 +57,12 @@ public:
     static constexpr float    kRefSize   = 48.0f; // FreeType pixel size for rasterisation
     static constexpr int      kSdfSpread = 4;     // SDF padding in pixels
 
-    [[nodiscard]] static std::unique_ptr<GlyphCache> create() noexcept;
+    static constexpr uint32_t kColourPageSize = 1024;   // …of the pages of colour glyphs
+    static constexpr uint32_t kColourTile     = 64;     // how high those are kept, at most
+
+    // `colour`: colour emoji as pictures, on pages of four bytes a pixel (blue, green, red,
+    // alpha; premultiplied). Without it they're shapes like any other glyph.
+    [[nodiscard]] static std::unique_ptr<GlyphCache> create(bool colour = false) noexcept;
 
     // Look up a previously added glyph.  Returns nullptr if not yet cached.
     [[nodiscard]] const GlyphMetric* lookup(uint32_t face_id, uint32_t glyph_id) const noexcept;
@@ -70,7 +76,10 @@ public:
     void addGlyphs(FT_Face ft_face, uint32_t face_id, const std::vector<uint32_t>& glyph_ids) noexcept;
 
     [[nodiscard]] bool     isDirty()    const noexcept { return dirty_; }
-    void                   clearDirty() noexcept       { dirty_ = false; }
+    void                   clearDirty() noexcept       { dirty_ = false; for (auto& p : pages_) p.dirty = false; }
+    // Whether that page has changed since.
+    [[nodiscard]] bool     isDirty(uint32_t page) const noexcept { return page < pages_.size() && pages_[page].dirty; }
+    [[nodiscard]] bool     isColour(uint32_t page) const noexcept { return page < pages_.size() && pages_[page].colour; }
 
     [[nodiscard]] const std::vector<uint8_t>& getPageBitmap(uint32_t page) const noexcept;
     [[nodiscard]] uint32_t getPageCount() const noexcept {
@@ -85,15 +94,18 @@ private:
         uint32_t cursor_x{1};    // Next tile X (start at 1 to avoid UV=0 ambiguity)
         uint32_t cursor_y{1};    // Next tile Y
         uint32_t row_height{0};  // Tallest glyph in the current row
+        bool colour = false, dirty = true;
+        [[nodiscard]] uint32_t side() const noexcept { return colour ? kColourPageSize : kPageSize; }
     };
 
     std::vector<AtlasPage> pages_;
     std::unordered_map<GlyphKey, GlyphMetric, GlyphKeyHash> metrics_;
-    bool dirty_{false};
+    bool dirty_{false}, colour_{false};
 
-    void addPage() noexcept;
+    void addPage(bool colour = false) noexcept;
     bool allocateTile(uint32_t w, uint32_t h,
-                      uint32_t& out_x, uint32_t& out_y, uint32_t& out_page) noexcept;
+                      uint32_t& out_x, uint32_t& out_y, uint32_t& out_page, bool colour = false) noexcept;
+    bool addColourGlyph(FT_Face ft_face, uint32_t face_id, uint32_t glyph_id) noexcept;
     [[nodiscard]] std::vector<uint8_t> computeSdf(const FT_Bitmap* bitmap,
                                                    int spread) const noexcept;
 };

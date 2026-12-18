@@ -109,6 +109,23 @@ TEST(JpegDecoder, DamagedOnesDontCrash) {
     EXPECT_FALSE(ImageDecoder::decodeJpeg(path).has_value());      // not there
 }
 
+// #39: a picture already read (the Files service reads it; the desktop is sandboxed).
+TEST(DecodeBytes, AJpegOrAPngFromMemory) {
+    const auto path = makeJpeg(64, 32, 6);
+    std::string bytes;
+    { FILE* fp = std::fopen(path.c_str(), "rb"); char b[4096]; size_t n; while ((n = std::fread(b, 1, sizeof(b), fp)) > 0) bytes.append(b, n); std::fclose(fp); }
+    auto img = ImageDecoder::decodeBytes(bytes);
+    ASSERT_TRUE(img.has_value());
+    EXPECT_EQ(img->width_, 32u); EXPECT_EQ(img->height_, 64u);    // turned, as from a file
+    EXPECT_EQ(at(*img, 16, 8), 'r');
+    for (size_t cut = 0; cut < bytes.size(); cut += 13) (void)ImageDecoder::decodeBytes(bytes.substr(0, cut));   // cut short
+    EXPECT_FALSE(ImageDecoder::decodeBytes("not a picture at all").has_value());
+    EXPECT_FALSE(ImageDecoder::decodeBytes("").has_value());
+    std::string png("\x89PNG\r\n\x1a\n", 8);
+    EXPECT_FALSE(ImageDecoder::decodeBytes(png + "broken").has_value());
+    std::remove(path.c_str());
+}
+
 TEST(ExifOrientation, ReadsBothByteOrdersAndDistrustsOffsets) {
     auto d = exif(6);
     EXPECT_EQ(exifOrientation(d.data(), d.size()), 6);
