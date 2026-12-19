@@ -1,6 +1,8 @@
 // The glyph atlas's distance fields, against FreeType's own (measured to the outline
 // itself): close to it, and quick to make.
 
+#include <algorithm>
+#include <ctime>
 #include <fontconfig/fontconfig.h>
 #include <gtest/gtest.h>
 
@@ -98,14 +100,24 @@ TEST(FontAtlas, MakingGlyphsIsQuick) {
     ASSERT_EQ(FT_Init_FreeType(&lib), 0);
     FT_Face face;
     ASSERT_EQ(FT_New_Face(lib, path, 0, &face), 0);
-    auto cache = GlyphCache::create();
-    const auto t0 = std::chrono::steady_clock::now();
-    for (int ch = 33; ch < 127; ++ch) cache->addGlyph(face, 1, FT_Get_Char_Index(face, static_cast<FT_ULong>(ch)));
-    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    std::printf("94 glyphs in %.1f ms\n", ms);
-    // ~30 alone; loose, for the suite runs tests side by side: it catches a slowdown many
-    // times over, not noise.
-    EXPECT_LT(ms, kChecked ? 4000.0 : 200.0);
+    // This thread's CPU time, the best of three (a fresh cache each): what making them costs,
+    // not how long the machine took to get round to it. ~115 ms on the iMac, idle; ~175 beside
+    // a build (cores shared). The limit catches a slowdown many times over, not noise: on a
+    // wall clock against 200 ms, a full suite beside a build failed it at 213.
+    const auto cpu = [] {
+        timespec t{};
+        ::clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+        return static_cast<double>(t.tv_sec) * 1e3 + static_cast<double>(t.tv_nsec) / 1e6;
+    };
+    double ms = 1e9;
+    for (int run = 0; run < 3; ++run) {
+        auto cache = GlyphCache::create();
+        const double t0 = cpu();
+        for (int ch = 33; ch < 127; ++ch) cache->addGlyph(face, 1, FT_Get_Char_Index(face, static_cast<FT_ULong>(ch)));
+        ms = std::min(ms, cpu() - t0);
+    }
+    std::printf("94 glyphs in %.1f ms of CPU\n", ms);
+    EXPECT_LT(ms, kChecked ? 8000.0 : 600.0);
     FT_Done_Face(face);
     FT_Done_FreeType(lib);
 }
