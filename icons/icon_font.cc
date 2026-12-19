@@ -18,7 +18,16 @@
 namespace {
 
 constexpr int kFirst = 0x10F800;
-constexpr double kGrid = 24, kHalf = 0.8;              // half a line's width
+constexpr double kGrid = 24;
+// A weight: half a line's width (--weight=, the whole width: 1.6 was the only one). Lines
+// thicken by it; what's filled grows by half as much, so a solid shape doesn't swell; what's
+// wiped clean between parts widens with the lines, so the gap stays.
+double kHalf = 0.8, g_grow = 0, g_wipe = 0;
+void setWeight(double width) {
+    kHalf = width / 2;
+    g_grow = (kHalf - 0.8) / 2;
+    g_wipe = kHalf - 0.8;
+}
 constexpr int kEm = 1024;
 constexpr double kScale = 1.2 * kEm / kGrid;           // an icon is a little bigger than its text
 constexpr double kMiddle = 0.36 * kEm;                 // and in the middle of its capitals
@@ -81,16 +90,16 @@ Field drawing(const Icon& icon) {
         switch (s.op) {
             case 'P': v.push_back(v.front()); [[fallthrough]];
             case 'p': if (n.size() % 2 || v.size() < 2) need(4); line(v); break;
-            case 'F': todo.push_back([v](P p, double d) { return std::min(d, polygon(p, v) - 0.5); }); break;
+            case 'F': todo.push_back([v](P p, double d) { return std::min(d, polygon(p, v) - 0.5 - g_grow); }); break;
             case 'c': need(3); todo.push_back([n](P p, double d) { return std::min(d, std::abs(dist(p, {n[0], n[1]}) - n[2]) - kHalf); }); break;
-            case 'd': need(3); todo.push_back([n](P p, double d) { return std::min(d, dist(p, {n[0], n[1]}) - n[2]); }); break;
+            case 'd': need(3); todo.push_back([n](P p, double d) { return std::min(d, dist(p, {n[0], n[1]}) - n[2] - g_grow); }); break;
             case 'a': need(5); line(arc(n[0], n[1], n[2], n[3], n[4])); break;
             case 'r': need(5); todo.push_back([n](P p, double d) { return std::min(d, std::abs(box(p, n[0], n[1], n[2], n[3], n[4])) - kHalf); }); break;
-            case 'R': need(5); todo.push_back([n](P p, double d) { return std::min(d, box(p, n[0], n[1], n[2], n[3], n[4])); }); break;
+            case 'R': need(5); todo.push_back([n](P p, double d) { return std::min(d, box(p, n[0], n[1], n[2], n[3], n[4]) - g_grow); }); break;
             case 'X': need(4); todo.push_back([n](P p, double d) { return std::max(d, -box(p, n[0], n[1], n[2], n[3], 0)); }); break;
-            case 'x': todo.push_back([v](P p, double d) { return std::max(d, 2.4 - along(p, v)); }); break;
+            case 'x': todo.push_back([v](P p, double d) { return std::max(d, 2.4 + g_wipe - along(p, v)); }); break;
             case 'l': need(5); todo.push_back([n](P p, double d) { return std::min(d, std::abs(segment(p, {n[0], n[1]}, {n[2], n[3]}) - n[4]) - kHalf); }); break;
-            case 'h': need(3); todo.push_back([n](P p, double d) { return std::min(d, std::max(dist(p, {n[0], n[1]}) - n[2], p.x - n[0])); }); break;
+            case 'h': need(3); todo.push_back([n](P p, double d) { return std::min(d, std::max(dist(p, {n[0], n[1]}) - n[2], p.x - n[0]) - g_grow); }); break;
             case 'm': need(6); todo.push_back([n](P p, double d) {
                 return std::min(d, std::abs(std::max(dist(p, {n[0], n[1]}) - n[2], n[5] - dist(p, {n[3], n[4]}))) - kHalf); }); break;
             case 'b': {
@@ -119,7 +128,7 @@ Field drawing(const Icon& icon) {
                     const P q{(p.x - n[0]) / n[2], (p.y - n[1]) / n[2]};
                     double u = std::min({dist(q, {7.2, 14}) - 4, dist(q, {12.3, 11}) - 5.2, dist(q, {17, 14.4}) - 3.6, box(q, 7.2, 13, 9.8, 5, 0)});
                     u *= n[2];
-                    return std::min(std::max(d, 1.2 - u), std::abs(u) - kHalf);
+                    return std::min(std::max(d, 1.2 + g_wipe - u), std::abs(u) - kHalf);
                 });
                 break;
             }
@@ -214,6 +223,43 @@ std::vector<std::vector<P>> outlines(const Field& field, double width) {
     return out;
 }
 
+// An icon's make-up: how many outlines it has, and how many of them are holes. A heavier
+// line that closes a hole or joins two parts changes it.
+struct Shape { size_t rings = 0, holes = 0; bool operator==(const Shape&) const = default; };
+Shape shapeOf(const std::vector<std::vector<P>>& rings) {
+    // (One too small to see, 0.6 of a square of the grid, isn't there: slivers where two
+    // parts meet come and go, and a hole that small has closed.)
+    Shape s;
+    for (const auto& r : rings) {
+        double area = 0;
+        for (size_t i = 0, j = r.size() - 1; i < r.size(); j = i++) area += (r[j].x - r[i].x) * (r[j].y + r[i].y);
+        if (std::abs(area) / 2 < 0.6) continue;
+        ++s.rings;
+        if (area > 0) ++s.holes;
+    }
+    return s;
+}
+
+// The icons were drawn for a line of 1.6. At another weight each keeps the make-up it has
+// there: where it wouldn't (the globe's panes filling in, the rain joining its cloud), its
+// own line stops short, a tenth at a time. `kept` gets the width each ended with.
+double g_weight = 1.6;
+constexpr double kDrawn = 1.6;
+std::vector<std::vector<P>> outlinesAtWeight(const Icon& icon, double* kept = nullptr) {
+    setWeight(kDrawn);
+    const Shape drawn = shapeOf(outlines(drawing(icon), icon.width));
+    const double step = g_weight > kDrawn ? -0.1 : 0.1;
+    for (double w = g_weight;; w += step) {
+        if (step < 0 ? w < kDrawn + 0.05 : w > kDrawn - 0.05) w = kDrawn;
+        setWeight(w);
+        auto rings = outlines(drawing(icon), icon.width);
+        if (w == kDrawn || shapeOf(rings) == drawn) {
+            if (kept) *kept = w;
+            return rings;
+        }
+    }
+}
+
 // ── The font ────────────────────────────────────────────────────────────────────
 
 struct Bytes {
@@ -232,7 +278,7 @@ std::string font(const std::vector<Icon>& icons) {
     loca.u32(0);
     int most_points = 0, most_rings = 0;
     for (const auto& icon : icons) {
-        const auto rings = outlines(drawing(icon), icon.width);
+        const auto rings = outlinesAtWeight(icon);
         if (rings.empty()) throw std::runtime_error(icon.name + " draws nothing");
         std::vector<std::pair<int, int>> pts;
         std::vector<int> ends;
@@ -371,7 +417,34 @@ int main(int argc, char** argv) {
             header(read(argv[2]), o);
             return o.good() ? 0 : 1;
         }
-        if (argc != 3) { std::fprintf(stderr, "icon_font icons.txt out.inc | --header icons.txt icons.h\n"); return 2; }
+        if (argc == 4 && std::string(argv[1]).starts_with("--weight=")) {   // the line's width, in the grid's units
+            const double w = std::stod(std::string(argv[1]).substr(9));
+            if (!(w >= 0.8 && w <= 4.0)) { std::fprintf(stderr, "icon_font: a weight from 0.8 to 4\n"); return 2; }
+            g_weight = w;
+            ++argv;
+            --argc;
+        }
+        if (argc == 4 && std::string(argv[1]) == "--shapes") {    // one icon's make-up at each width
+            for (const auto& icon : read(argv[2])) {
+                if (icon.name != argv[3]) continue;
+                for (double w = 1.2; w < 3.05; w += 0.1) {
+                    setWeight(w);
+                    const Shape sh = shapeOf(outlines(drawing(icon), icon.width));
+                    std::printf("%.1f:%zu/%zu ", w, sh.rings, sh.holes);
+                }
+                std::printf("\n");
+            }
+            return 0;
+        }
+        if (argc == 3 && std::string(argv[1]) == "--kept") {      // name and the width each icon ends with
+            for (const auto& icon : read(argv[2])) {
+                double kept = 0;
+                outlinesAtWeight(icon, &kept);
+                std::printf("%s %.1f\n", icon.name.c_str(), kept);
+            }
+            return 0;
+        }
+        if (argc != 3) { std::fprintf(stderr, "icon_font [--weight=1.6] icons.txt out.inc|out.ttf | --header icons.txt icons.h\n"); return 2; }
         const std::string bytes = font(read(argv[1]));
         if (std::string(argv[2]).ends_with(".ttf")) { std::ofstream(argv[2], std::ios::binary) << bytes; return 0; }
         std::ofstream o(argv[2]);

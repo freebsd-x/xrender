@@ -90,6 +90,7 @@ bool g_cjk_tried = false, g_cjk_bold_tried = false;
 std::unique_ptr<FontFace> g_hangul_face, g_hangul_bold;
 bool g_hangul_tried = false, g_hangul_bold_tried = false;
 std::unordered_set<uint32_t> g_bold_faces;   // by id
+std::unordered_map<uint32_t, FontWeight> g_face_weights;   // what each was asked for in, when not Regular
 std::unordered_set<uint32_t> g_italic_faces;   // by id: asked for in italic (or oblique)
 std::mutex g_bold_mutex;                     // theirs (faces are loaded with g_mutex held, or not)
 std::mutex                g_mutex;
@@ -231,6 +232,10 @@ std::unique_ptr<FontFace> loadFace(const std::string& path,
         std::lock_guard lk(g_bold_mutex);
         g_bold_faces.insert(f->face_id_);
     }
+    if (weight != FontWeight::Regular) {
+        std::lock_guard lk(g_bold_mutex);
+        g_face_weights[f->face_id_] = weight;
+    }
     if (style != FontStyle::Normal) {
         std::lock_guard lk(g_bold_mutex);
         g_italic_faces.insert(f->face_id_);
@@ -325,6 +330,7 @@ void FontManager::cleanup() noexcept {
     g_hangul_bold.reset();
     g_hangul_bold_tried = false;
     g_bold_faces.clear();
+    g_face_weights.clear();
     g_italic_faces.clear();
     FcFini();
 }
@@ -387,16 +393,47 @@ FontFace* FontManager::addMemoryFace(const std::string& family,
 }
 
 // The icons (icons/icons.txt), built in: drawn the same whatever fonts there are.
+// In four weights, each the same drawings with a line as heavy as its text's strokes
+// (build_common/meson.build has the widths).
 static constexpr unsigned char kIconFont[] = {
 #include "icon_font.inc"
 };
+static constexpr unsigned char kIconFontLight[] = {
+#include "icon_font_light.inc"
+};
+static constexpr unsigned char kIconFontSemibold[] = {
+#include "icon_font_semibold.inc"
+};
+static constexpr unsigned char kIconFontBold[] = {
+#include "icon_font_bold.inc"
+};
 
-FontFace* FontManager::getIconFace() noexcept {
-    static FontFace* face = [] {
-        static const auto bytes = std::make_shared<const std::string>(reinterpret_cast<const char*>(kIconFont), sizeof(kIconFont));
-        return addMemoryFace("FreeBSD-X Icons", FontWeight::Regular, FontStyle::Normal, bytes, FontWeight::Regular);
-    }();
-    return face;
+FontFace* FontManager::getIconFace(FontWeight text) noexcept {
+    const auto make = [](const unsigned char* data, size_t size, FontWeight as) {
+        const auto bytes = std::make_shared<const std::string>(reinterpret_cast<const char*>(data), size);
+        return addMemoryFace("FreeBSD-X Icons", as, FontStyle::Normal, bytes, as);
+    };
+    const auto w = static_cast<uint16_t>(text);
+    if (w <= 300) {
+        static FontFace* light = make(kIconFontLight, sizeof(kIconFontLight), FontWeight::Light);
+        return light;
+    }
+    if (w >= 700) {
+        static FontFace* bold = make(kIconFontBold, sizeof(kIconFontBold), FontWeight::Bold);
+        return bold;
+    }
+    if (w >= 600) {
+        static FontFace* semibold = make(kIconFontSemibold, sizeof(kIconFontSemibold), FontWeight::SemiBold);
+        return semibold;
+    }
+    static FontFace* regular = make(kIconFont, sizeof(kIconFont), FontWeight::Regular);
+    return regular;
+}
+
+FontWeight FontManager::weightOf(uint32_t face_id) noexcept {
+    std::lock_guard lk(g_bold_mutex);
+    const auto it = g_face_weights.find(face_id);
+    return it == g_face_weights.end() ? FontWeight::Regular : it->second;
 }
 
 bool FontManager::hasIcons(std::string_view utf8) noexcept { return utf8.find("\xF4\x8F") != utf8.npos; }
@@ -709,7 +746,8 @@ FontFace* FontManager::getHangulFace(bool bold, bool italic) noexcept {
 }
 
 FontFace* FontManager::faceForId(uint32_t face_id, FontFace* primary) noexcept {
-    if (FontFace* i = getIconFace(); i && i->face_id_ == face_id) return i;
+    for (const FontWeight w : {FontWeight::Regular, FontWeight::Bold, FontWeight::SemiBold, FontWeight::Light})
+        if (FontFace* i = getIconFace(w); i && i->face_id_ == face_id) return i;
     if (FontFace* e = getEmojiFace(); e && e->face_id_ == face_id) return e;
     if (FontFace* s = getSymbolFace(); s && s->face_id_ == face_id) return s;
     if (FontFace* c = getCjkFace(); c && c->face_id_ == face_id) return c;

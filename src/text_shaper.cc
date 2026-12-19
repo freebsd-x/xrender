@@ -1,10 +1,15 @@
 #include "xrender/text_shaper.h"
 #include "xrender/font_manager.h"
 
+#include <hb-ot.h>
+
 #include <algorithm>
 #include <utility>
 
 namespace fbx::xrender {
+
+// Where an icon's middle is drawn, in ems above the line (icons/icon_font.cc's kMiddle).
+static constexpr float kIconMiddle = 0.36f;
 
 // OpenType features to enable for every shaping call.
 // HarfBuzz enables kern and liga by default, but we're explicit here so the
@@ -282,8 +287,22 @@ TextShaper::shapePlain(const std::string& utf8_text,
 
     // Glyphs the primary font lacks: re-shape each run of them with the emoji
     // face, then whatever is still missing with the last-resort face.
+    // Icons: in the text's weight, and centred on its capitals. (They're drawn centred
+    // 0.36 em up, the middle of DejaVu's capitals; a font whose capitals are taller or
+    // shorter has its icons moved by the difference.)
     if (FontManager::hasIcons(utf8_text))
-        if (FontFace* icons = FontManager::getIconFace()) fillMissing(utf8_text, icons->hb_font_, icons->face_id_, result);
+        if (FontFace* icons = FontManager::getIconFace(FontManager::weightOf(primary_face_id))) {
+            fillMissing(utf8_text, icons->hb_font_, icons->face_id_, result);
+            hb_position_t cap = 0;
+            int em = 0;
+            hb_font_get_scale(primary_font, &em, nullptr);
+            if (em > 0 && hb_ot_metrics_get_position(primary_font, HB_OT_METRICS_TAG_CAP_HEIGHT, &cap) && cap > 0) {
+                const float lift = std::clamp(static_cast<float>(cap) / 2 - kIconMiddle * static_cast<float>(em),
+                                              -0.08f * static_cast<float>(em), 0.08f * static_cast<float>(em)) / 64.0f;
+                for (ShapedGlyph& g : result)
+                    if (g.face_id_ == icons->face_id_) g.y_offset_ += lift;
+            }
+        }
     fillMissing(utf8_text, emoji_font, emoji_face_id, result);
     const bool missing = std::any_of(result.begin(), result.end(), [](const ShapedGlyph& g) { return g.glyph_index_ == 0; });
     if (missing) {

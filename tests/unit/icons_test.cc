@@ -69,6 +69,87 @@ TEST(Icons, TextTakesThemFromThere) {
     EXPECT_EQ(glyphs[2].face_id_, text->face_id_);
 }
 
+// Four weights: each has every icon, its line as heavy as that text's strokes, and none
+// has lost a hole the regular one has (the globe's panes, a ring's middle).
+TEST(Icons, ComeInTheTextsWeight) {
+    struct W { FontWeight text; FontFace* face; };
+    const W light{FontWeight::Light, FontManager::getIconFace(FontWeight::Light)}, regular{FontWeight::Regular, FontManager::getIconFace()},
+        semi{FontWeight::SemiBold, FontManager::getIconFace(FontWeight::SemiBold)}, bold{FontWeight::Bold, FontManager::getIconFace(FontWeight::Bold)};
+    for (const W& w : {light, regular, semi, bold}) ASSERT_NE(w.face, nullptr);
+    EXPECT_NE(light.face, regular.face);
+    EXPECT_NE(semi.face, bold.face);
+    EXPECT_EQ(FontManager::getIconFace(FontWeight::Medium), regular.face);
+    EXPECT_EQ(FontManager::getIconFace(FontWeight::Black), bold.face);
+    EXPECT_EQ(FontManager::faceForId(bold.face->face_id_, nullptr), bold.face);
+    EXPECT_EQ(FontManager::faceForId(light.face->face_id_, nullptr), light.face);
+
+    // How much of its box an icon inks, and how many of its outlines are holes.
+    const auto drawn = [](FontFace* f, std::string_view icon, double& ink, int& holes) {
+        size_t i = 0;
+        ASSERT_EQ(FT_Load_Glyph(f->ft_face_, FT_Get_Char_Index(f->ft_face_, decode(icon, i)), FT_LOAD_NO_BITMAP | FT_LOAD_NO_SCALE), 0);
+        const FT_Outline& o = f->ft_face_->glyph->outline;
+        ink = 0;
+        holes = 0;
+        int start = 0;
+        for (int c = 0; c < o.n_contours; ++c) {
+            double area = 0;
+            for (int k = start, j = o.contours[c]; k <= o.contours[c]; j = k++)
+                area += static_cast<double>(o.points[j].x - o.points[k].x) * static_cast<double>(o.points[j].y + o.points[k].y);
+            start = o.contours[c] + 1;
+            ink += area / 2;
+            if (std::abs(area) / 2 < 0.6 * (1.2 * 1024 / 24) * (1.2 * 1024 / 24)) continue;   // (a sliver: icon_font.cc's shapeOf)
+            if (area < 0) ++holes;
+        }
+        ink = std::abs(ink);
+    };
+    int heavier = 0;
+    for (const auto& icon : fbx::shared::kIcons) {
+        double l = 0, r = 0, s = 0, b = 0;
+        int hl = 0, hr = 0, hs = 0, hb = 0;
+        drawn(light.face, icon.icon, l, hl);
+        drawn(regular.face, icon.icon, r, hr);
+        drawn(semi.face, icon.icon, s, hs);
+        drawn(bold.face, icon.icon, b, hb);
+        EXPECT_GT(l, 0) << icon.name;
+        EXPECT_LE(l, r * 1.001) << icon.name;
+        EXPECT_LE(r, s * 1.001) << icon.name;
+        EXPECT_LE(s, b * 1.001) << icon.name;
+        EXPECT_GE(hs, hr) << icon.name << " lost a hole in semibold";
+        EXPECT_GE(hb, hr) << icon.name << " lost a hole in bold";
+        if (std::string_view(icon.name) == "ring") { EXPECT_EQ(hr, 1); EXPECT_EQ(hb, 1); }
+        if (std::string_view(icon.name) == "globe") EXPECT_EQ(hb, 6);
+        if (b > r * 1.15) ++heavier;
+    }
+    // (Some hold back to keep their holes; most are plainly heavier.)
+    EXPECT_GT(heavier, static_cast<int>(std::size(fbx::shared::kIcons)) * 3 / 4);
+}
+
+// An icon in a line of text: of that text's weight, and its middle on the middle of the
+// text's capitals, within a pixel at the sizes the desktop uses.
+TEST(Icons, SitOnTheTextsCapitals) {
+    FontFace* text = FontManager::getFace();
+    FontFace* bold = FontManager::getFace("", FontWeight::Bold);
+    if (!text || !bold) GTEST_SKIP() << "no font here";
+    for (FontFace* f : {text, bold}) {
+        const auto glyphs = TextShaper::getInstance().shapeText(ICON_RING " H", f->hb_font_, f->face_id_);
+        ASSERT_EQ(glyphs.size(), 3u);
+        FontFace* icons = FontManager::getIconFace(FontManager::weightOf(f->face_id_));
+        EXPECT_EQ(glyphs[0].face_id_, icons->face_id_);
+        // Both in font units of their own em, as parts of it.
+        ASSERT_EQ(FT_Load_Glyph(icons->ft_face_, glyphs[0].glyph_index_, FT_LOAD_NO_BITMAP | FT_LOAD_NO_SCALE), 0);
+        FT_BBox ring;
+        FT_Outline_Get_CBox(&icons->ft_face_->glyph->outline, &ring);
+        const double ring_mid = (ring.yMin + ring.yMax) / 2.0 / icons->ft_face_->units_per_EM + glyphs[0].y_offset_ / GlyphCache::kRefSize;
+        ASSERT_EQ(FT_Load_Glyph(f->ft_face_, glyphs[2].glyph_index_, FT_LOAD_NO_BITMAP | FT_LOAD_NO_SCALE), 0);
+        FT_BBox h;
+        FT_Outline_Get_CBox(&f->ft_face_->glyph->outline, &h);
+        const double cap_mid = h.yMax / 2.0 / f->ft_face_->units_per_EM;
+        for (const double px : {13.0, 16.0, 22.0}) EXPECT_LT(std::abs(ring_mid - cap_mid) * px, 1.0) << px;
+        EXPECT_LT(std::abs(ring_mid - cap_mid), 0.012);
+    }
+    EXPECT_NE(FontManager::getIconFace(FontManager::weightOf(bold->face_id_)), FontManager::getIconFace(FontManager::weightOf(text->face_id_)));
+}
+
 TEST(Icons, HeaderIsTheLists) {
     const char* root = std::getenv("FBX_SOURCE");
     if (!root) GTEST_SKIP();

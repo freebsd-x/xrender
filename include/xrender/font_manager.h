@@ -89,7 +89,11 @@ public:
                                                  float optical_size = 0) noexcept;
 
     // FreeBSD-X's own icons (shared/icons.h), built in; and whether text has any.
-    [[nodiscard]] static FontFace* getIconFace() noexcept;
+    // The icons come in four weights (icons/icon_font.cc): the one that goes with text of
+    // `text`'s weight. An icon in bold text is bold.
+    [[nodiscard]] static FontFace* getIconFace(FontWeight text = FontWeight::Regular) noexcept;
+    // The weight a face was asked for in (Regular for one never seen).
+    [[nodiscard]] static FontWeight weightOf(uint32_t face_id) noexcept;
     [[nodiscard]] static bool hasIcons(std::string_view utf8) noexcept;
 
     // Signs neither text nor emoji fonts have (Noto Sans Symbols 2), or nullptr.
