@@ -150,6 +150,49 @@ TEST(Icons, SitOnTheTextsCapitals) {
     EXPECT_NE(FontManager::getIconFace(FontManager::weightOf(bold->face_id_)), FontManager::getIconFace(FontManager::weightOf(text->face_id_)));
 }
 
+// A colour icon comes as its layers, in their colours of the theme, one over the other at
+// the icon's place; an icon of one colour as one glyph, as before. In every weight.
+TEST(Icons, InColourComeAsTheirLayers) {
+    FontFace* text = FontManager::getFace();
+    if (!text) GTEST_SKIP() << "no font here";
+    for (const FontWeight w : {FontWeight::Light, FontWeight::Regular, FontWeight::SemiBold, FontWeight::Bold}) {
+        FontFace* icons = FontManager::getIconFace(w);
+        ASSERT_NE(icons, nullptr);
+        // 4 is xkit's ThemeRole::Accent, 15 AccentText, 7 TextSecondary, 10 Success.
+        const auto roles = [&](const char* icon) {
+            size_t i = 0;
+            std::vector<int> out;
+            for (const auto& l : FontManager::iconLayers(icons, FT_Get_Char_Index(icons->ft_face_, decode(icon, i)))) out.push_back(l.role);
+            return out;
+        };
+        EXPECT_EQ(roles(ICON_FOLDER_COLOR), (std::vector<int>{4, 15}));
+        EXPECT_EQ(roles(ICON_DRIVE_COLOR), (std::vector<int>{7, 10}));
+        EXPECT_EQ(roles(ICON_FOLDER), std::vector<int>{});
+        EXPECT_EQ(roles(ICON_BELL), std::vector<int>{});
+
+        FontFace* f = w == FontWeight::Regular ? text : FontManager::getFace("", w);
+        if (!f || FontManager::getIconFace(FontManager::weightOf(f->face_id_)) != icons) continue;
+        const auto g = TextShaper::getInstance().shapeText("a" ICON_FOLDER_COLOR "b", f->hb_font_, f->face_id_);
+        ASSERT_EQ(g.size(), 4u);
+        EXPECT_EQ(g[1].face_id_, icons->face_id_);
+        EXPECT_EQ(g[2].face_id_, icons->face_id_);
+        EXPECT_EQ(g[1].role_, 4);
+        EXPECT_EQ(g[2].role_, 15);
+        EXPECT_NE(g[1].glyph_index_, g[2].glyph_index_);
+        EXPECT_EQ(g[1].x_advance_, 0.0f);                         // the second over the first
+        EXPECT_GT(g[2].x_advance_, 0.0f);
+        EXPECT_EQ(g[1].y_offset_, g[2].y_offset_);
+        EXPECT_EQ(g[1].cluster_, g[2].cluster_);
+        EXPECT_EQ(g[0].role_, 0);
+        EXPECT_EQ(g[3].role_, 0);
+        // Each layer has something in it, inside the icon's box; the plain glyph is all of them.
+        for (const auto& l : FontManager::iconLayers(icons, FT_Get_Char_Index(icons->ft_face_, 0x10F800 + 168))) {
+            ASSERT_EQ(FT_Load_Glyph(icons->ft_face_, l.glyph, FT_LOAD_NO_BITMAP | FT_LOAD_NO_SCALE), 0);
+            EXPECT_GT(icons->ft_face_->glyph->outline.n_points, 3);
+        }
+    }
+}
+
 TEST(Icons, HeaderIsTheLists) {
     const char* root = std::getenv("FBX_SOURCE");
     if (!root) GTEST_SKIP();

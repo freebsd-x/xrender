@@ -8,6 +8,9 @@
 #   y x y r R n from  n rays             v x y r s n from  n small arrow tips
 #   m x y r x y r  a crescent            k x y s  a cloud (over what's behind it)
 # A name ending in * is narrow (14 wide).
+# In colour: ~accent (accent-fill, accent-text, accent-subtle, secondary, soft, border, surface,
+# success, warning, danger, text) before the steps drawn in it; layers are drawn in the order
+# first named, each over those before, and what is wiped clean is wiped from them all.
 # New ones go at the end: an icon's number is its place here, and notices kept in files have it.
 close | ✕ | p 6 6 18 18 p 18 6 6 18
 check | ✓ | p 4.5 12.5 9.8 17.8 19.5 7
@@ -177,3 +180,9 @@ sliders | 🎚 | p 6 4 6 20 p 12 4 12 20 p 18 4 18 20 d 6 15 2.5 d 12 8.5 2.5 d 
 touch | 👆 | a 12 9 5.5 150 390 p 10.2 15.5 10.2 9 a 12 9 1.8 180 360 p 13.8 9 13.8 13.5 18.5 15 17.5 20.8 p 10.2 15.5 7.5 14 p 7.5 14 11 20.8 17.5 20.8
 eye | 👁 | b 2.5 12 6.5 5.5 17.5 5.5 21.5 12 b 21.5 12 17.5 18.5 6.5 18.5 2.5 12 c 12 12 3.3
 eye-off | ⊘ | b 2.5 12 6.5 5.5 17.5 5.5 21.5 12 b 21.5 12 17.5 18.5 6.5 18.5 2.5 12 c 12 12 3.3 x 4 4 20 20 p 4 4 20 20
+folder-color | 📁 | ~accent R 2 4 9.5 7 2 ~accent-text R 2 7.5 20 12.5 2.2
+file-color | 📄 | ~secondary R 5 2.5 14 19 2.4 X 8 8 8 1.4 X 8 11.5 8 1.4 X 8 15 5 1.4
+home-color | 🏠 | ~accent-text F 12 2.8 21.5 11.8 2.5 11.8 ~accent R 5 10.5 14 10 1.5 X 10.3 14.5 3.4 6
+trash-color | 🗑 | ~secondary R 9.5 2 5 2.6 1 R 4 4.6 16 2.6 1 R 6 8.4 12 13.2 2 X 8.8 11 1.3 8 X 11.35 11 1.3 8 X 13.9 11 1.3 8
+snapshots-color | 🗂 | ~accent-fill R 8 2.5 14 10 2 ~accent R 5 6.5 14 10 2 ~accent-text R 2 10.5 14 10 2
+drive-color | 🖴 | ~secondary R 2 6 20 12 2.6 X 15.2 10.6 3.6 3.6 ~success d 17 12.4 1.5

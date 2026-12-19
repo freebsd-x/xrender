@@ -302,6 +302,24 @@ TextShaper::shapePlain(const std::string& utf8_text,
                 for (ShapedGlyph& g : result)
                     if (g.face_id_ == icons->face_id_) g.y_offset_ += lift;
             }
+            // A colour icon: its layers in its place, one over the other.
+            for (size_t i = 0; i < result.size(); ++i) {
+                if (result[i].face_id_ != icons->face_id_) continue;
+                const auto& layers = FontManager::iconLayers(icons, result[i].glyph_index_);
+                if (layers.empty()) continue;
+                const ShapedGlyph whole = result[i];
+                std::vector<ShapedGlyph> each;
+                for (size_t l = 0; l < layers.size(); ++l) {
+                    ShapedGlyph g = whole;
+                    g.glyph_index_ = layers[l].glyph;
+                    g.role_ = layers[l].role;
+                    if (l + 1 < layers.size()) g.x_advance_ = g.y_advance_ = 0;
+                    each.push_back(g);
+                }
+                result.erase(result.begin() + static_cast<ptrdiff_t>(i));
+                result.insert(result.begin() + static_cast<ptrdiff_t>(i), each.begin(), each.end());
+                i += each.size() - 1;
+            }
         }
     fillMissing(utf8_text, emoji_font, emoji_face_id, result);
     const bool missing = std::any_of(result.begin(), result.end(), [](const ShapedGlyph& g) { return g.glyph_index_ == 0; });

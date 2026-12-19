@@ -16,6 +16,12 @@ struct ShapedGlyph {
     float    x_offset_;    // Horizontal kerning / positional offset
     float    y_offset_;    // Vertical   kerning / positional offset
     uint32_t cluster_;     // Byte offset into the source UTF-8 string
+    // A colour icon's layer (icons/icons.txt, "~accent"): 0, the text's own colour; else
+    // the colour of xkit's ThemeRole of that number, and kSoftRole the text's, fainter.
+    // A colour icon comes as its layers, one after another at the same place: all but the
+    // last advance nothing.
+    uint8_t  role_{0};
+    static constexpr uint8_t kSoftRole = 17;
 };
 
 // Text shaper wrapping a re-usable HarfBuzz buffer.

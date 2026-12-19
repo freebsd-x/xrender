@@ -7,6 +7,7 @@
 #include <fontconfig/fcfreetype.h>
 #include <ft2build.h>
 #include FT_FREETYPE_H
+#include FT_COLOR_H
 #include FT_TRUETYPE_TABLES_H
 #include FT_MULTIPLE_MASTERS_H
 #include <hb.h>
@@ -428,6 +429,22 @@ FontFace* FontManager::getIconFace(FontWeight text) noexcept {
     }
     static FontFace* regular = make(kIconFont, sizeof(kIconFont), FontWeight::Regular);
     return regular;
+}
+
+const std::vector<FontManager::Layer>& FontManager::iconLayers(FontFace* face, uint32_t glyph) noexcept {
+    static const std::vector<Layer> kNone;
+    if (!face || !face->ft_face_) return kNone;
+    static std::mutex mu;
+    static std::map<std::pair<uint32_t, uint32_t>, std::vector<Layer>> known;
+    std::lock_guard lk(mu);
+    const auto key = std::make_pair(face->face_id_, glyph);
+    if (const auto it = known.find(key); it != known.end()) return it->second;
+    std::vector<Layer> layers;
+    FT_LayerIterator it{};
+    FT_UInt layer_glyph = 0, colour = 0;
+    while (FT_Get_Color_Glyph_Layer(face->ft_face_, glyph, &layer_glyph, &colour, &it))
+        layers.push_back({layer_glyph, colour == 0xFFFF || colour > 255 ? uint8_t{0} : static_cast<uint8_t>(colour)});
+    return known.emplace(key, std::move(layers)).first->second;
 }
 
 FontWeight FontManager::weightOf(uint32_t face_id) noexcept {

@@ -4,6 +4,7 @@
 #include <expected>
 #include <memory>
 #include <string>
+#include <vector>
 #include <system_error>
 
 #include <ft2build.h>
@@ -92,6 +93,10 @@ public:
     // The icons come in four weights (icons/icon_font.cc): the one that goes with text of
     // `text`'s weight. An icon in bold text is bold.
     [[nodiscard]] static FontFace* getIconFace(FontWeight text = FontWeight::Regular) noexcept;
+    // A colour icon's layers (the font's COLR table): each layer's glyph, and its colour
+    // as a ShapedGlyph::role_. Empty for a glyph of one colour, or of another face.
+    struct Layer { uint32_t glyph; uint8_t role; };
+    [[nodiscard]] static const std::vector<Layer>& iconLayers(FontFace* face, uint32_t glyph) noexcept;
     // The weight a face was asked for in (Regular for one never seen).
     [[nodiscard]] static FontWeight weightOf(uint32_t face_id) noexcept;
     [[nodiscard]] static bool hasIcons(std::string_view utf8) noexcept;

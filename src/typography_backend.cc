@@ -378,6 +378,9 @@ void TypographyBackend::addText(const fbx::shared::TextData& td,
         float u0 = m->atlas_u_,  u1 = m->atlas_u2_;
         float v0 = m->atlas_v_,  v1 = m->atlas_v2_;
         float r = td.r_, g = td.g_, b = td.b_, a = td.a_;
+        // (A colour icon's layers: the compositor has no theme, so the text's colour; the
+        // faint one fainter.)
+        if (sg.role_ == ShapedGlyph::kSoftRole) a *= 0.45f;
 
         // Find or create the page batch.
         PageBatch* batch = nullptr;

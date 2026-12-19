@@ -72,35 +72,83 @@ std::vector<P> arc(double x, double y, double r, double from, double to) {
 // What's drawn so far at a point, and one more step of the drawing.
 using Field = std::function<double(P)>;
 
-Field drawing(const Icon& icon) {
-    struct Step { char op; std::vector<double> n; };
+// An icon may be in layers, each in a colour of the theme: "~accent" before the steps
+// that are in it (until the next). Before any, a step is in the text's own colour. The
+// layers are drawn in the order they're first named, each over those before; what's
+// wiped clean (X, x, a cloud's edge) is wiped from all of them.
+constexpr int kText = 0xFFFF;                     // COLR's "the text's colour"
+constexpr int kMaxLayers = 6;
+// The palette's entries are xkit's ThemeRole numbers (theme.h); 17, Soft, is the text's
+// colour, fainter. A palette entry's own colour is the dark theme's, for other programs.
+struct Role { const char* name; int index; uint32_t argb; };
+constexpr Role kRoles[] = {
+    {"text", kText, 0}, {"soft", 17, 0x73E6E6F0}, {"surface", 2, 0xFF1C1F2E}, {"accent", 4, 0xFF0A84FF},
+    {"border", 6, 0xFF3A3F52}, {"secondary", 7, 0xFF9A9AA6}, {"accent-fill", 8, 0xFF0060DF},
+    {"success", 10, 0xFF4CD97F}, {"warning", 11, 0xFFFFC23D}, {"danger", 12, 0xFFFF5C5C},
+    {"accent-text", 15, 0xFF409FFF}, {"accent-subtle", 16, 0xFF1B4578},
+};
+constexpr int kPaletteSize = 18;
+
+struct Drawing {
+    std::vector<int> roles;                                     // each layer's
+    std::function<std::array<double, kMaxLayers>(P)> at;        // each layer's distance
+    [[nodiscard]] Field layer(size_t l) const { return [f = at, l](P p) { return f(p)[l]; }; }
+    [[nodiscard]] Field all() const {
+        return [f = at, n = roles.size()](P p) { const auto d = f(p); return *std::min_element(d.begin(), d.begin() + static_cast<long>(n)); };
+    }
+    [[nodiscard]] bool coloured() const { return roles.size() > 1 || roles[0] != kText; }
+};
+
+Drawing drawing(const Icon& icon) {
+    struct Step { char op; std::vector<double> n; size_t layer; };
     std::vector<Step> steps;
+    std::vector<int> roles;
+    size_t layer = 0;
+    const auto use = [&](int role) {
+        const auto it = std::find(roles.begin(), roles.end(), role);
+        if (it != roles.end()) return static_cast<size_t>(it - roles.begin());
+        if (roles.size() == kMaxLayers) throw std::runtime_error(icon.name + ": more than " + std::to_string(kMaxLayers) + " layers");
+        roles.push_back(role);
+        return roles.size() - 1;
+    };
     for (const auto& t : icon.how) {
-        if (std::isalpha(static_cast<unsigned char>(t[0]))) steps.push_back({t[0], {}});
+        if (t[0] == '~') {
+            const auto r = std::find_if(std::begin(kRoles), std::end(kRoles), [&](const Role& x) { return t.substr(1) == x.name; });
+            if (r == std::end(kRoles)) throw std::runtime_error(icon.name + ": no colour '" + t + "'");
+            layer = use(r->index);
+            continue;
+        }
+        if (std::isalpha(static_cast<unsigned char>(t[0]))) {
+            if (roles.empty()) layer = use(kText);
+            steps.push_back({t[0], {}, layer});
+        }
         else if (steps.empty()) throw std::runtime_error(icon.name + ": a number first");
         else steps.back().n.push_back(std::stod(t));
     }
-    std::vector<std::function<double(P, double)>> todo;
+    struct Op { size_t layer; bool wipe; std::function<double(P, double)> f; };
+    std::vector<Op> todo;
     for (const auto& s : steps) {
+        const auto put = [&](std::function<double(P, double)> f) { todo.push_back({s.layer, false, std::move(f)}); };
+        const auto wipe = [&](std::function<double(P, double)> f) { todo.push_back({s.layer, true, std::move(f)}); };
         const auto& n = s.n;
         const auto need = [&](size_t k) { if (n.size() != k) throw std::runtime_error(icon.name + ": '" + s.op + "' takes " + std::to_string(k)); };
         std::vector<P> v;
         for (size_t i = 0; i + 1 < n.size(); i += 2) v.push_back({n[i], n[i + 1]});
-        const auto line = [&](std::vector<P> w) { todo.push_back([w](P p, double d) { return std::min(d, along(p, w) - kHalf); }); };
+        const auto line = [&](std::vector<P> w) { put([w](P p, double d) { return std::min(d, along(p, w) - kHalf); }); };
         switch (s.op) {
             case 'P': v.push_back(v.front()); [[fallthrough]];
             case 'p': if (n.size() % 2 || v.size() < 2) need(4); line(v); break;
-            case 'F': todo.push_back([v](P p, double d) { return std::min(d, polygon(p, v) - 0.5 - g_grow); }); break;
-            case 'c': need(3); todo.push_back([n](P p, double d) { return std::min(d, std::abs(dist(p, {n[0], n[1]}) - n[2]) - kHalf); }); break;
-            case 'd': need(3); todo.push_back([n](P p, double d) { return std::min(d, dist(p, {n[0], n[1]}) - n[2] - g_grow); }); break;
+            case 'F': put([v](P p, double d) { return std::min(d, polygon(p, v) - 0.5 - g_grow); }); break;
+            case 'c': need(3); put([n](P p, double d) { return std::min(d, std::abs(dist(p, {n[0], n[1]}) - n[2]) - kHalf); }); break;
+            case 'd': need(3); put([n](P p, double d) { return std::min(d, dist(p, {n[0], n[1]}) - n[2] - g_grow); }); break;
             case 'a': need(5); line(arc(n[0], n[1], n[2], n[3], n[4])); break;
-            case 'r': need(5); todo.push_back([n](P p, double d) { return std::min(d, std::abs(box(p, n[0], n[1], n[2], n[3], n[4])) - kHalf); }); break;
-            case 'R': need(5); todo.push_back([n](P p, double d) { return std::min(d, box(p, n[0], n[1], n[2], n[3], n[4]) - g_grow); }); break;
-            case 'X': need(4); todo.push_back([n](P p, double d) { return std::max(d, -box(p, n[0], n[1], n[2], n[3], 0)); }); break;
-            case 'x': todo.push_back([v](P p, double d) { return std::max(d, 2.4 + g_wipe - along(p, v)); }); break;
-            case 'l': need(5); todo.push_back([n](P p, double d) { return std::min(d, std::abs(segment(p, {n[0], n[1]}, {n[2], n[3]}) - n[4]) - kHalf); }); break;
-            case 'h': need(3); todo.push_back([n](P p, double d) { return std::min(d, std::max(dist(p, {n[0], n[1]}) - n[2], p.x - n[0]) - g_grow); }); break;
-            case 'm': need(6); todo.push_back([n](P p, double d) {
+            case 'r': need(5); put([n](P p, double d) { return std::min(d, std::abs(box(p, n[0], n[1], n[2], n[3], n[4])) - kHalf); }); break;
+            case 'R': need(5); put([n](P p, double d) { return std::min(d, box(p, n[0], n[1], n[2], n[3], n[4]) - g_grow); }); break;
+            case 'X': need(4); wipe([n](P p, double d) { return std::max(d, -box(p, n[0], n[1], n[2], n[3], 0)); }); break;
+            case 'x': wipe([v](P p, double d) { return std::max(d, 2.4 + g_wipe - along(p, v)); }); break;
+            case 'l': need(5); put([n](P p, double d) { return std::min(d, std::abs(segment(p, {n[0], n[1]}, {n[2], n[3]}) - n[4]) - kHalf); }); break;
+            case 'h': need(3); put([n](P p, double d) { return std::min(d, std::max(dist(p, {n[0], n[1]}) - n[2], p.x - n[0]) - g_grow); }); break;
+            case 'm': need(6); put([n](P p, double d) {
                 return std::min(d, std::abs(std::max(dist(p, {n[0], n[1]}) - n[2], n[5] - dist(p, {n[3], n[4]}))) - kHalf); }); break;
             case 'b': {
                 need(8);
@@ -124,22 +172,27 @@ Field drawing(const Icon& icon) {
             }
             case 'k': {
                 need(3);
-                todo.push_back([n](P p, double d) {
+                const auto cloud = [n](P p) {
                     const P q{(p.x - n[0]) / n[2], (p.y - n[1]) / n[2]};
-                    double u = std::min({dist(q, {7.2, 14}) - 4, dist(q, {12.3, 11}) - 5.2, dist(q, {17, 14.4}) - 3.6, box(q, 7.2, 13, 9.8, 5, 0)});
-                    u *= n[2];
-                    return std::min(std::max(d, 1.2 + g_wipe - u), std::abs(u) - kHalf);
-                });
+                    return n[2] * std::min({dist(q, {7.2, 14}) - 4, dist(q, {12.3, 11}) - 5.2, dist(q, {17, 14.4}) - 3.6, box(q, 7.2, 13, 9.8, 5, 0)});
+                };
+                wipe([cloud](P p, double d) { return std::max(d, 1.2 + g_wipe - cloud(p)); });
+                put([cloud](P p, double d) { return std::min(d, std::abs(cloud(p)) - kHalf); });
                 break;
             }
             default: throw std::runtime_error(icon.name + ": no '" + s.op + "'");
         }
     }
-    return [todo](P p) {
-        double d = 1e9;
-        for (const auto& f : todo) d = f(p, d);
+    if (roles.empty()) throw std::runtime_error(icon.name + " draws nothing");
+    return {roles, [todo, n = roles.size()](P p) {
+        std::array<double, kMaxLayers> d;
+        d.fill(1e9);
+        for (const auto& o : todo) {
+            if (!o.wipe) d[o.layer] = o.f(p, d[o.layer]);
+            else for (size_t l = 0; l < n; ++l) d[l] = o.f(p, d[l]);
+        }
         return d;
-    };
+    }};
 }
 
 // The outlines where the field is 0, the inside always on the same side (so that holes
@@ -245,17 +298,35 @@ Shape shapeOf(const std::vector<std::vector<P>>& rings) {
 // own line stops short, a tenth at a time. `kept` gets the width each ended with.
 double g_weight = 1.6;
 constexpr double kDrawn = 1.6;
-std::vector<std::vector<P>> outlinesAtWeight(const Icon& icon, double* kept = nullptr) {
+struct Outlines {
+    std::vector<std::vector<P>> all;                  // every layer together: the plain glyph
+    std::vector<int> roles;
+    std::vector<std::vector<std::vector<P>>> layers;  // each layer's, when it's in colour
+};
+Outlines outlinesOf(const Icon& icon) {
+    const Drawing d = drawing(icon);
+    Outlines o{outlines(d.all(), icon.width), d.roles, {}};
+    if (d.coloured())
+        for (size_t l = 0; l < d.roles.size(); ++l) o.layers.push_back(outlines(d.layer(l), icon.width));
+    return o;
+}
+bool sameMakeUp(const Outlines& a, const Outlines& b) {
+    if (shapeOf(a.all) != shapeOf(b.all) || a.layers.size() != b.layers.size()) return false;
+    for (size_t l = 0; l < a.layers.size(); ++l)
+        if (shapeOf(a.layers[l]) != shapeOf(b.layers[l])) return false;
+    return true;
+}
+Outlines outlinesAtWeight(const Icon& icon, double* kept = nullptr) {
     setWeight(kDrawn);
-    const Shape drawn = shapeOf(outlines(drawing(icon), icon.width));
+    const Outlines drawn = outlinesOf(icon);
     const double step = g_weight > kDrawn ? -0.1 : 0.1;
     for (double w = g_weight;; w += step) {
         if (step < 0 ? w < kDrawn + 0.05 : w > kDrawn - 0.05) w = kDrawn;
         setWeight(w);
-        auto rings = outlines(drawing(icon), icon.width);
-        if (w == kDrawn || shapeOf(rings) == drawn) {
+        Outlines o = outlinesOf(icon);
+        if (w == kDrawn || sameMakeUp(o, drawn)) {
             if (kept) *kept = w;
-            return rings;
+            return o;
         }
     }
 }
@@ -277,9 +348,7 @@ std::string font(const std::vector<Icon>& icons) {
     hmtx.u16(kEm); hmtx.u16(0);                        // .notdef: nothing
     loca.u32(0);
     int most_points = 0, most_rings = 0;
-    for (const auto& icon : icons) {
-        const auto rings = outlinesAtWeight(icon);
-        if (rings.empty()) throw std::runtime_error(icon.name + " draws nothing");
+    const auto glyph = [&](const std::vector<std::vector<P>>& rings, double width) {
         std::vector<std::pair<int, int>> pts;
         std::vector<int> ends;
         for (const auto& r : rings) {
@@ -289,32 +358,65 @@ std::string font(const std::vector<Icon>& icons) {
         }
         int x0 = 1 << 20, y0 = 1 << 20, x1 = -(1 << 20), y1 = -(1 << 20);
         for (const auto& [x, y] : pts) { x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y); }
-        glyf.u16(static_cast<int>(rings.size()));
-        for (const int v : {x0, y0, x1, y1}) glyf.u16(v);
-        for (const int e : ends) glyf.u16(e);
-        glyf.u16(0);
-        Bytes flags, xs, ys;
-        int px = 0, py = 0;
-        for (const auto& [x, y] : pts) {
-            int flag = 1;                              // on the curve: they're all corners
-            const auto delta = [&](int d, int brief, int same, Bytes& to) {
-                if (d == 0) flag |= same;
-                else if (std::abs(d) < 256) { flag |= brief | (d > 0 ? same : 0); to.u8(std::abs(d)); }
-                else to.u16(d);
-            };
-            delta(x - px, 2, 16, xs);
-            delta(y - py, 4, 32, ys);
-            flags.u8(flag);
-            px = x; py = y;
+        if (pts.empty()) x0 = y0 = x1 = y1 = 0;                 // (a layer all wiped away)
+        if (!pts.empty()) {
+            glyf.u16(static_cast<int>(rings.size()));
+            for (const int v : {x0, y0, x1, y1}) glyf.u16(v);
+            for (const int e : ends) glyf.u16(e);
+            glyf.u16(0);
+            Bytes flags, xs, ys;
+            int px = 0, py = 0;
+            for (const auto& [x, y] : pts) {
+                int flag = 1;                              // on the curve: they're all corners
+                const auto delta = [&](int d, int brief, int same, Bytes& to) {
+                    if (d == 0) flag |= same;
+                    else if (std::abs(d) < 256) { flag |= brief | (d > 0 ? same : 0); to.u8(std::abs(d)); }
+                    else to.u16(d);
+                };
+                delta(x - px, 2, 16, xs);
+                delta(y - py, 4, 32, ys);
+                flags.u8(flag);
+                px = x; py = y;
+            }
+            glyf.s += flags.s + xs.s + ys.s;
+            glyf.pad();
         }
-        glyf.s += flags.s + xs.s + ys.s;
-        glyf.pad();
         loca.u32(static_cast<uint32_t>(glyf.s.size()));
-        hmtx.u16(advance(icon.width)); hmtx.u16(x0);
+        hmtx.u16(advance(width)); hmtx.u16(x0);
         most_points = std::max(most_points, static_cast<int>(pts.size()));
         most_rings = std::max(most_rings, static_cast<int>(rings.size()));
+    };
+    // Each icon's plain glyph (every layer in one), in order: an icon's number is its place.
+    // A coloured one's layers come after them all, and COLR says which are whose.
+    struct Coloured { int base; std::vector<int> roles; std::vector<std::vector<std::vector<P>>> layers; double width; };
+    std::vector<Coloured> coloured;
+    for (size_t i = 0; i < icons.size(); ++i) {
+        Outlines o = outlinesAtWeight(icons[i]);
+        if (o.all.empty()) throw std::runtime_error(icons[i].name + " draws nothing");
+        glyph(o.all, icons[i].width);
+        if (!o.layers.empty()) coloured.push_back({static_cast<int>(i) + 1, o.roles, std::move(o.layers), icons[i].width});
     }
-    const int count = static_cast<int>(icons.size()) + 1;
+    Bytes colr_base, colr_layers;
+    int next = static_cast<int>(icons.size()) + 1, layer_count = 0;
+    for (const auto& c : coloured) {
+        colr_base.u16(c.base); colr_base.u16(layer_count); colr_base.u16(static_cast<int>(c.layers.size()));
+        for (size_t l = 0; l < c.layers.size(); ++l) {
+            glyph(c.layers[l], c.width);
+            colr_layers.u16(next++); colr_layers.u16(c.roles[l]);
+            ++layer_count;
+        }
+    }
+    Bytes colr, cpal;
+    colr.u16(0); colr.u16(static_cast<int>(coloured.size())); colr.u32(14); colr.u32(14 + static_cast<uint32_t>(colr_base.s.size()));
+    colr.u16(layer_count);
+    colr.s += colr_base.s + colr_layers.s;
+    cpal.u16(0); cpal.u16(kPaletteSize); cpal.u16(1); cpal.u16(kPaletteSize); cpal.u32(14); cpal.u16(0);
+    for (int e = 0; e < kPaletteSize; ++e) {
+        uint32_t argb = 0xFF808080;
+        for (const Role& r : kRoles) if (r.index == e) argb = r.argb;
+        cpal.u8(static_cast<int>(argb & 0xFF)); cpal.u8(static_cast<int>(argb >> 8 & 0xFF)); cpal.u8(static_cast<int>(argb >> 16 & 0xFF)); cpal.u8(static_cast<int>(argb >> 24));
+    }
+    const int count = next;
     Bytes head, hhea, maxp, cmap, name, post, os2;
     head.u32(0x00010000); head.u32(0x00010000); head.u32(0); head.u32(0x5F0F3CF5);
     head.u16(3); head.u16(kEm); for (int i = 0; i < 4; ++i) head.u32(0);
@@ -328,7 +430,7 @@ std::string font(const std::vector<Icon>& icons) {
     for (int i = 0; i < 11; ++i) maxp.u16(i == 2 ? 1 : 0);
     cmap.u16(0); cmap.u16(1); cmap.u16(3); cmap.u16(10); cmap.u32(12);
     cmap.u16(12); cmap.u16(0); cmap.u32(28); cmap.u32(0); cmap.u32(1);
-    cmap.u32(kFirst); cmap.u32(static_cast<uint32_t>(kFirst + count - 2)); cmap.u32(1);
+    cmap.u32(kFirst); cmap.u32(static_cast<uint32_t>(kFirst + static_cast<int>(icons.size()) - 1)); cmap.u32(1);
     const std::string family = "FreeBSD-X Icons";
     name.u16(0); name.u16(2); name.u16(6 + 24);
     for (int i = 0; i < 2; ++i) { name.u16(3); name.u16(1); name.u16(0x409); name.u16(i ? 4 : 1); name.u16(static_cast<int>(family.size()) * 2); name.u16(0); }
@@ -336,7 +438,7 @@ std::string font(const std::vector<Icon>& icons) {
     post.u32(0x00030000); for (int i = 0; i < 7; ++i) post.u32(0);
     os2.u16(4); os2.u16(advance(kGrid)); os2.u16(400); os2.u16(5); os2.u16(0);
     os2.s.resize(68); os2.u16(kEm); os2.u16(-kEm / 4); os2.u16(0); os2.u16(kEm); os2.u16(kEm / 4); os2.s.resize(96);
-    std::vector<std::pair<std::string, std::string>> tables{{"OS/2", os2.s}, {"cmap", cmap.s}, {"glyf", glyf.s}, {"head", head.s}, {"hhea", hhea.s},
+    std::vector<std::pair<std::string, std::string>> tables{{"COLR", colr.s}, {"CPAL", cpal.s}, {"OS/2", os2.s}, {"cmap", cmap.s}, {"glyf", glyf.s}, {"head", head.s}, {"hhea", hhea.s},
         {"hmtx", hmtx.s}, {"loca", loca.s}, {"maxp", maxp.s}, {"name", name.s}, {"post", post.s}};
     Bytes out, body;
     out.u32(0x00010000); out.u16(static_cast<int>(tables.size())); out.u16(128); out.u16(3); out.u16(static_cast<int>(tables.size()) * 16 - 128);
@@ -429,7 +531,7 @@ int main(int argc, char** argv) {
                 if (icon.name != argv[3]) continue;
                 for (double w = 1.2; w < 3.05; w += 0.1) {
                     setWeight(w);
-                    const Shape sh = shapeOf(outlines(drawing(icon), icon.width));
+                    const Shape sh = shapeOf(outlines(drawing(icon).all(), icon.width));
                     std::printf("%.1f:%zu/%zu ", w, sh.rings, sh.holes);
                 }
                 std::printf("\n");
