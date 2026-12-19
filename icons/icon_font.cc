@@ -33,7 +33,11 @@ constexpr double kScale = 1.2 * kEm / kGrid;           // an icon is a little bi
 constexpr double kMiddle = 0.36 * kEm;                 // and in the middle of its capitals
 
 struct P { double x, y; };
-struct Icon { std::string name, sign; std::vector<std::string> how; double width = kGrid; };
+// `levels`: an icon that shows a value (icons.txt, "@0.5"): where its parts light up.
+struct Icon { std::string name, sign; std::vector<std::string> how; double width = kGrid; std::vector<double> levels; };
+// An icon at a value below its top level is a glyph of its own, from here: the levels below
+// the top of each such icon in turn (iconAt() in the header picks one).
+constexpr int kLevelFirst = 0x10FC00;
 
 double dist(P a, P b) { return std::hypot(a.x - b.x, a.y - b.y); }
 double segment(P p, P a, P b) {
@@ -99,8 +103,11 @@ struct Drawing {
     [[nodiscard]] bool coloured() const { return roles.size() > 1 || roles[0] != kText; }
 };
 
-Drawing drawing(const Icon& icon) {
+// An icon that shows a value: a step after "@0.5" is lit from 0.5 on; below that, at the
+// `lit` asked for, it's drawn in the text's colour, fainter (in a layer of its own).
+Drawing drawing(const Icon& icon, double lit = 2.0) {
     struct Step { char op; std::vector<double> n; size_t layer; };
+    double at = 0;
     std::vector<Step> steps;
     std::vector<int> roles;
     size_t layer = 0;
@@ -112,6 +119,7 @@ Drawing drawing(const Icon& icon) {
         return roles.size() - 1;
     };
     for (const auto& t : icon.how) {
+        if (t[0] == '@') { at = std::stod(t.substr(1)); continue; }
         if (t[0] == '~') {
             const auto r = std::find_if(std::begin(kRoles), std::end(kRoles), [&](const Role& x) { return t.substr(1) == x.name; });
             if (r == std::end(kRoles)) throw std::runtime_error(icon.name + ": no colour '" + t + "'");
@@ -119,8 +127,8 @@ Drawing drawing(const Icon& icon) {
             continue;
         }
         if (std::isalpha(static_cast<unsigned char>(t[0]))) {
-            if (roles.empty()) layer = use(kText);
-            steps.push_back({t[0], {}, layer});
+            if (roles.empty() && at <= lit) layer = use(kText);
+            steps.push_back({t[0], {}, at > lit ? use(17) : layer});
         }
         else if (steps.empty()) throw std::runtime_error(icon.name + ": a number first");
         else steps.back().n.push_back(std::stod(t));
@@ -303,8 +311,8 @@ struct Outlines {
     std::vector<int> roles;
     std::vector<std::vector<std::vector<P>>> layers;  // each layer's, when it's in colour
 };
-Outlines outlinesOf(const Icon& icon) {
-    const Drawing d = drawing(icon);
+Outlines outlinesOf(const Icon& icon, double lit) {
+    const Drawing d = drawing(icon, lit);
     Outlines o{outlines(d.all(), icon.width), d.roles, {}};
     if (d.coloured())
         for (size_t l = 0; l < d.roles.size(); ++l) o.layers.push_back(outlines(d.layer(l), icon.width));
@@ -316,14 +324,14 @@ bool sameMakeUp(const Outlines& a, const Outlines& b) {
         if (shapeOf(a.layers[l]) != shapeOf(b.layers[l])) return false;
     return true;
 }
-Outlines outlinesAtWeight(const Icon& icon, double* kept = nullptr) {
+Outlines outlinesAtWeight(const Icon& icon, double* kept = nullptr, double lit = 2.0) {
     setWeight(kDrawn);
-    const Outlines drawn = outlinesOf(icon);
+    const Outlines drawn = outlinesOf(icon, lit);
     const double step = g_weight > kDrawn ? -0.1 : 0.1;
     for (double w = g_weight;; w += step) {
         if (step < 0 ? w < kDrawn + 0.05 : w > kDrawn - 0.05) w = kDrawn;
         setWeight(w);
-        Outlines o = outlinesOf(icon);
+        Outlines o = outlinesOf(icon, lit);
         if (w == kDrawn || sameMakeUp(o, drawn)) {
             if (kept) *kept = w;
             return o;
@@ -396,8 +404,18 @@ std::string font(const std::vector<Icon>& icons) {
         glyph(o.all, icons[i].width);
         if (!o.layers.empty()) coloured.push_back({static_cast<int>(i) + 1, o.roles, std::move(o.layers), icons[i].width});
     }
+    // An icon below its top level: lit up to 0, then to each level but the last (at the
+    // last it's the icon itself).
+    int variants = 0;
+    for (const auto& icon : icons)
+        for (size_t k = 0; k < icon.levels.size(); ++k) {
+            Outlines o = outlinesAtWeight(icon, nullptr, k == 0 ? 0.0 : icon.levels[k - 1]);
+            glyph(o.all, icon.width);
+            const int id = static_cast<int>(icons.size()) + 1 + variants++;
+            if (!o.layers.empty()) coloured.push_back({id, o.roles, std::move(o.layers), icon.width});
+        }
     Bytes colr_base, colr_layers;
-    int next = static_cast<int>(icons.size()) + 1, layer_count = 0;
+    int next = static_cast<int>(icons.size()) + 1 + variants, layer_count = 0;
     for (const auto& c : coloured) {
         colr_base.u16(c.base); colr_base.u16(layer_count); colr_base.u16(static_cast<int>(c.layers.size()));
         for (size_t l = 0; l < c.layers.size(); ++l) {
@@ -428,9 +446,11 @@ std::string font(const std::vector<Icon>& icons) {
     hhea.s.resize(34); hhea.u16(count);
     maxp.u32(0x00010000); maxp.u16(count); maxp.u16(most_points); maxp.u16(most_rings);
     for (int i = 0; i < 11; ++i) maxp.u16(i == 2 ? 1 : 0);
+    const int groups = variants ? 2 : 1;
     cmap.u16(0); cmap.u16(1); cmap.u16(3); cmap.u16(10); cmap.u32(12);
-    cmap.u16(12); cmap.u16(0); cmap.u32(28); cmap.u32(0); cmap.u32(1);
+    cmap.u16(12); cmap.u16(0); cmap.u32(16 + 12 * static_cast<uint32_t>(groups)); cmap.u32(0); cmap.u32(static_cast<uint32_t>(groups));
     cmap.u32(kFirst); cmap.u32(static_cast<uint32_t>(kFirst + static_cast<int>(icons.size()) - 1)); cmap.u32(1);
+    if (variants) { cmap.u32(kLevelFirst); cmap.u32(static_cast<uint32_t>(kLevelFirst + variants - 1)); cmap.u32(static_cast<uint32_t>(icons.size()) + 1); }
     const std::string family = "FreeBSD-X Icons";
     name.u16(0); name.u16(2); name.u16(6 + 24);
     for (int i = 0; i < 2; ++i) { name.u16(3); name.u16(1); name.u16(0x409); name.u16(i ? 4 : 1); name.u16(static_cast<int>(family.size()) * 2); name.u16(0); }
@@ -463,10 +483,15 @@ std::vector<Icon> read(const char* path) {
         // (A sign may have a '|' in it: "|◀".)
         const size_t a = l.find(" | "), b = l.rfind(" | ");
         if (a == l.npos || a == b) throw std::runtime_error("what's this: " + l);
-        Icon i{l.substr(0, a), l.substr(a + 3, b - a - 3), {}};
+        Icon i{l.substr(0, a), l.substr(a + 3, b - a - 3), {}, kGrid, {}};
         if (i.name.ends_with('*')) { i.name.pop_back(); i.width = 14; }
         std::istringstream words(l.substr(b + 3));
-        for (std::string w; words >> w;) i.how.push_back(w);
+        for (std::string w; words >> w;) {
+            i.how.push_back(w);
+            if (w[0] == '@' && std::stod(w.substr(1)) > 0) i.levels.push_back(std::stod(w.substr(1)));
+        }
+        std::sort(i.levels.begin(), i.levels.end());
+        i.levels.erase(std::unique(i.levels.begin(), i.levels.end()), i.levels.end());
         icons.push_back(std::move(i));
     }
     return icons;
@@ -493,15 +518,41 @@ void header(const std::vector<Icon>& icons, std::ostream& o) {
         std::snprintf(code, sizeof(code), "%08X", static_cast<unsigned>(kFirst + i));
         o << "    {\"\\U" << code << "\", \"" << icons[i].name << "\", \"" << icons[i].sign << "\"},\n";
     }
+    o << "};\n\n";
+    // The icons that show a value: each level's glyph below the top, its sign the icon's.
+    o << "// An icon at a level below its top (U+10FC00 on), and its icon's sign.\n"
+         "inline constexpr IconName kIconLevels[] = {\n";
+    int v = 0;
+    std::ostringstream at;
+    for (size_t i = 0; i < icons.size(); ++i) {
+        if (icons[i].levels.empty()) continue;
+        std::snprintf(code, sizeof(code), "%08X", static_cast<unsigned>(kFirst + i));
+        at << "    if (icon == \"\\U" << code << "\") {   // " << icons[i].name << "\n";
+        for (size_t k = 0; k < icons[i].levels.size(); ++k) {
+            char lv[16];
+            std::snprintf(lv, sizeof(lv), "%08X", static_cast<unsigned>(kLevelFirst + v++));
+            o << "    {\"\\U" << lv << "\", \"" << icons[i].name << "\", \"" << icons[i].sign << "\"},\n";
+            at << "        if (value < " << icons[i].levels[k] << ") return \"\\U" << lv << "\";\n";
+        }
+        at << "    }\n";
+    }
+    if (v == 0) o << "    {\"\", \"\", \"\"},\n";
     o << "};\n\n"
+         "// An icon that shows a value (0 to 1: Wi-Fi's strength, the volume, the battery) at that\n"
+         "// value: its parts lit up to there, the rest fainter. Any other icon is as it is.\n"
+         "[[nodiscard]] inline std::string iconAt(std::string_view icon, double value) {\n"
+      << at.str()
+      << "    return std::string(icon);\n"
+         "}\n\n"
          "// Text with its icons' signs in their places.\n"
          "[[nodiscard]] inline std::string withSigns(std::string_view text) {\n"
          "    std::string out;\n"
          "    for (size_t i = 0; i < text.size();) {\n"
-         "        // U+10F800..U+10FBFF: F4 8F A0..AF 80..BF\n"
+         "        // U+10F800..U+10FFFF: F4 8F A0..BF 80..BF\n"
          "        if (i + 3 < text.size() && text[i] == '\\xF4' && text[i + 1] == '\\x8F') {\n"
          "            const size_t n = (static_cast<unsigned char>(text[i + 2]) - 0xA0u) * 64u + (static_cast<unsigned char>(text[i + 3]) - 0x80u);\n"
          "            if (n < sizeof(kIcons) / sizeof(kIcons[0])) { out += kIcons[n].sign; i += 4; continue; }\n"
+         "            if (n >= 1024 && n - 1024 < sizeof(kIconLevels) / sizeof(kIconLevels[0])) { out += kIconLevels[n - 1024].sign; i += 4; continue; }\n"
          "        }\n"
          "        out += text[i++];\n"
          "    }\n"

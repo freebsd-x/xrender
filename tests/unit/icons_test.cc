@@ -193,6 +193,48 @@ TEST(Icons, InColourComeAsTheirLayers) {
     }
 }
 
+// An icon that shows a value: below its top level, a glyph of its own whose parts not yet
+// reached are fainter (in the text's colour, faint: ShapedGlyph::kSoftRole); at the top,
+// the icon itself, in one colour.
+TEST(Icons, ShowAValue) {
+    using fbx::shared::iconAt;
+    EXPECT_EQ(iconAt(ICON_WIFI, 1.0), ICON_WIFI);
+    EXPECT_EQ(iconAt(ICON_WIFI, 0.95), ICON_WIFI);
+    EXPECT_NE(iconAt(ICON_WIFI, 0.7), ICON_WIFI);
+    EXPECT_NE(iconAt(ICON_WIFI, 0.7), iconAt(ICON_WIFI, 0.4));
+    EXPECT_NE(iconAt(ICON_WIFI, 0.4), iconAt(ICON_WIFI, 0.0));
+    EXPECT_EQ(iconAt(ICON_WIFI, 0.4), iconAt(ICON_WIFI, 0.5));
+    EXPECT_EQ(iconAt(ICON_BELL, 0.2), ICON_BELL);                       // shows no value
+    EXPECT_EQ(fbx::shared::withSigns(iconAt(ICON_BATTERY, 0.3)), "🔋");
+    EXPECT_EQ(fbx::shared::withSigns(iconAt(ICON_VOLUME, 0.0) + " x"), "🔊 x");
+
+    FontFace* text = FontManager::getFace();
+    if (!text) GTEST_SKIP() << "no font here";
+    FontFace* icons = FontManager::getIconFace();
+    const auto layers = [&](const std::string& s) {
+        std::vector<int> roles;
+        for (const auto& g : TextShaper::getInstance().shapeText(s, text->hb_font_, text->face_id_)) {
+            EXPECT_EQ(g.face_id_, icons->face_id_);
+            EXPECT_NE(g.glyph_index_, 0u);
+            roles.push_back(g.role_);
+        }
+        return roles;
+    };
+    EXPECT_EQ(layers(ICON_WIFI), std::vector<int>{0});
+    // The dot lit, the arcs faint; then an arc lit too: the same two layers.
+    EXPECT_EQ(layers(iconAt(ICON_WIFI, 0.0)), (std::vector<int>{0, ShapedGlyph::kSoftRole}));
+    EXPECT_EQ(layers(iconAt(ICON_WIFI, 0.7)), (std::vector<int>{0, ShapedGlyph::kSoftRole}));
+    // A battery nearly empty: its outline lit, its three bars faint; in every weight.
+    for (const FontWeight w : {FontWeight::Light, FontWeight::Regular, FontWeight::SemiBold, FontWeight::Bold}) {
+        FontFace* f = FontManager::getIconFace(w);
+        size_t i = 0;
+        const std::string low = iconAt(ICON_BATTERY, 0.05);
+        const auto& l = FontManager::iconLayers(f, FT_Get_Char_Index(f->ft_face_, decode(low, i)));
+        ASSERT_EQ(l.size(), 2u);
+        EXPECT_EQ(l[1].role, ShapedGlyph::kSoftRole);
+    }
+}
+
 TEST(Icons, HeaderIsTheLists) {
     const char* root = std::getenv("FBX_SOURCE");
     if (!root) GTEST_SKIP();
