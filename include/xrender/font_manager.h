@@ -68,6 +68,11 @@ public:
     // descriptor needs lookup and read rights; the manager keeps it.
     static void addFontRoot(const std::string& dir, int fd) noexcept;
 
+    // The desktop's own fonts (NanumGothic, for Korean when the system has no
+    // font with Hangul): $FBX_FONT_DIR, share/freebsdx/fonts beside the program,
+    // a build's source tree, or /usr/local/share/freebsdx/fonts. Empty if none.
+    [[nodiscard]] static const std::string& bundledFontDir() noexcept;
+
     // Look up (or load) a font face matching the given description.
     // An empty family string means "default UI font" (the system sans-serif).
     // Returns nullptr if the font cannot be found or loaded.

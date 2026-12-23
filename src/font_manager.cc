@@ -15,8 +15,13 @@
 #include <hb-ot.h>
 
 #include <fcntl.h>
+#include <limits.h>
 #include <sys/stat.h>
+#include <sys/types.h>
 #include <unistd.h>
+#if defined(__FreeBSD__)
+#include <sys/sysctl.h>
+#endif
 
 #include <atomic>
 #include <iostream>
@@ -665,9 +670,67 @@ static FontFace* boldFace(const std::string& regular, FT_ULong has, std::unique_
 }
 static std::string g_cjk_path;   // (what getCjkFace opened)
 
-static const std::string& sansForLanguageOnce(const char* lang) {
-    static const std::string ko = sansForLanguage(lang);
-    return ko;
+// The running program's directory, or empty.
+static std::string programDirectory() noexcept {
+    char buf[PATH_MAX];
+#if defined(__FreeBSD__)
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, -1};
+    size_t len = sizeof(buf);
+    if (::sysctl(mib, 4, buf, &len, nullptr, 0) != 0 || len == 0) return {};
+    std::string p(buf);
+#else
+    const ssize_t n = ::readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+    if (n <= 0) return {};
+    std::string p(buf, static_cast<size_t>(n));
+#endif
+    const auto slash = p.find_last_of('/');
+    return slash == std::string::npos ? std::string() : p.substr(0, slash);
+}
+
+const std::string& FontManager::bundledFontDir() noexcept {
+    static const std::string dir = [] {
+        std::vector<std::string> dirs;
+        if (const char* own = std::getenv("FBX_FONT_DIR"); own && *own) dirs.emplace_back(own);
+        if (const std::string exe = programDirectory(); !exe.empty())
+            for (const char* d : {"/../share/freebsdx/fonts", "/../sdk/xrender/fonts", "/../../sdk/xrender/fonts"})
+                dirs.push_back(exe + d);
+        dirs.emplace_back("/usr/local/share/freebsdx/fonts");
+        for (const std::string& d : dirs)
+            if (::access((d + "/NanumGothic.ttf").c_str(), R_OK) == 0) return d;
+        return std::string();
+    }();
+    return dir;
+}
+
+// Whether the font file at `path` has the letter `c`, by fontconfig's account.
+static bool fileHas(const std::string& path, FcChar32 c) noexcept {
+    int count = 0;
+    FcPattern* self = FcFreeTypeQuery(reinterpret_cast<const FcChar8*>(path.c_str()), 0, nullptr, &count);
+    if (!self) return false;
+    FcCharSet* set = nullptr;
+    const bool has = FcPatternGetCharSet(self, FC_CHARSET, 0, &set) == FcResultMatch && FcCharSetHasChar(set, c);
+    FcPatternDestroy(self);
+    return has;
+}
+
+// The Korean sans: the system's (fontconfig's pick for "ko"), else the desktop's own
+// NanumGothic, made known to fontconfig only then (so its bold is found the same way).
+// With neither, Hangul would draw as nothing: said once in the log.
+static const std::string& koreanSans() noexcept {
+    static const std::string path = [] {
+        if (std::string p = sansForLanguage("ko"); !p.empty() && fileHas(p, 0xAC00)) return p;
+        if (const std::string& own = FontManager::bundledFontDir();
+            !own.empty() && FcConfigAppFontAddDir(nullptr, reinterpret_cast<const FcChar8*>(own.c_str()))) {
+            if (std::string p = sansForLanguage("ko"); !p.empty() && fileHas(p, 0xAC00)) {
+                std::cout << "[xrender] FontManager: no Korean font installed: using the desktop's own (" << p << ").\n";
+                return p;
+            }
+        }
+        std::cerr << "[xrender] FontManager: no font has Hangul: Korean text will not show"
+                     " (install ko-nanum-gothic, or the desktop's share/freebsdx/fonts).\n";
+        return std::string();
+    }();
+    return path;
 }
 
 FontFace* FontManager::getCjkFace(bool bold, bool italic) noexcept {
@@ -698,6 +761,7 @@ FontFace* FontManager::getCjkFace(bool bold, bool italic) noexcept {
     // One face for Korean, Japanese and Chinese text alike: the first that has Hangul,
     // kana and both Japan's and China's ideographs (Noto Sans CJK), else the first with Hangul or
     // ideographs (Nanum: Korean, but Japanese kana would be missing).
+    (void)koreanSans();   // (with no Korean font installed, makes the desktop's own known first)
     std::unique_ptr<FontFace> found, partial;
     std::string found_path, partial_path;
     for (const char* lang : {"ko", "ja", "zh-cn", "zh-tw"}) {
@@ -733,16 +797,16 @@ FontFace* FontManager::getCjkFace(bool bold, bool italic) noexcept {
     return g_cjk_face.get();
 }
 
-// Korean text's own fallback: the system's Korean sans (Nanum here), for Hangul and
+// Korean text's own fallback: the Korean sans (Nanum here, koreanSans), for Hangul and
 // the Hanja beside it; Japanese and Chinese text keeps getCjkFace's.
 FontFace* FontManager::getHangulFace(bool bold, bool italic) noexcept {
     if (italic) {
         FontFace* upright = getHangulFace(bold);
-        FontFace* face = upright ? slantedFace(sansForLanguageOnce("ko"), bold, 0xAC00) : nullptr;
+        FontFace* face = upright ? slantedFace(koreanSans(), bold, 0xAC00) : nullptr;
         return face ? face : upright;
     }
     if (bold) {
-        FontFace* face = boldFace(sansForLanguageOnce("ko"), 0xAC00, g_hangul_bold, g_hangul_bold_tried);
+        FontFace* face = boldFace(koreanSans(), 0xAC00, g_hangul_bold, g_hangul_bold_tried);
         return face ? face : getHangulFace();
     }
     {
@@ -750,7 +814,7 @@ FontFace* FontManager::getHangulFace(bool bold, bool italic) noexcept {
         if (g_hangul_tried) return g_hangul_face.get();
     }
     std::unique_ptr<FontFace> found;
-    if (const std::string path = sansForLanguage("ko"); !path.empty()) {
+    if (const std::string& path = koreanSans(); !path.empty()) {
         auto face = loadFace(path, FontWeight::Regular, FontStyle::Normal);
         if (face && face->ft_face_ && FT_Get_Char_Index(face->ft_face_, 0xAC00) != 0) found = std::move(face);
     }
