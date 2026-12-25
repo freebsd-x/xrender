@@ -106,24 +106,26 @@ straight lines. The fonts were only measured, after the letters were drawn.
 instead of a round one: uprights thick, level lines thin. In Hangul an upright has a beak at
 its top, a level line a rise at its right end, and slanting lines thin towards their feet;
 in Latin the stems have feet, and the letters more room at their sides for them. In a crowded
-jamo (ㅃ, ㅍ, ㅆ) the pen is smaller, so its white stays open. 3.6 MB at Regular, 3.5 at Bold.
+jamo (ㅃ, ㅍ, ㅆ) the pen is smaller, worked out together with the lines' places in its box,
+so its white stays open; a syllable's lines are thinner the more ink they'd have, an upright
+counting for more than a level line. 3.6 MB at Regular, 3.5 at Bold.
 
-A first version. By hangul_check it is less even than X Hangul: its darkest syllable (뺴) is
-0.129 from the median at Regular, X Hangul's 0.055. In Bold the doubles (ㅃ, ㅆ, ㅉ) look thin beside their
-vowels, and it isn't drawn for small text yet.
+By hangul_check its darkest syllable (뺴) is 0.091 from the median at Regular and Bold (X
+Hangul's 0.055), its lightest (그) 0.088 and 0.107 (X Hangul's 0.103). Its level lines are
+41 units at Regular, half a pixel at 13 px: it is for 15 px and up, X Hangul for smaller.
 
 Against two serif Korean fonts by others, 2026-12-25, on all 11,172 syllables (the coarser
 measure of X Hangul Round's table):
 
 | | median | most alike |
 |---|---|---|
-| X Hangul Serif 400 and Nanum Myeongjo Regular | 0.336 | 0.816 (눗) |
-| X Hangul Serif 700 and Nanum Myeongjo Bold | 0.341 | 0.825 (둣) |
-| X Hangul Serif 400 and Noto Serif KR 400 | 0.353 | 0.870 (뚓) |
-| X Hangul Serif 700 and Noto Serif KR 700 | 0.382 | 0.881 (뚓) |
+| X Hangul Serif 400 and Nanum Myeongjo Regular | 0.361 | 0.868 (벅) |
+| X Hangul Serif 700 and Nanum Myeongjo Bold | 0.411 | 0.911 (빅) |
+| X Hangul Serif 400 and Noto Serif KR 400 | 0.383 | 0.885 (벅) |
+| X Hangul Serif 700 and Noto Serif KR 700 | 0.457 | 0.927 (푯) |
 | Nanum Myeongjo and Noto Serif KR: two designs by others | 0.890 | 0.993 (기) |
 | Nanum Myeongjo Regular and its Bold: one design | 0.958 | 0.993 |
-| X Hangul Serif and X Hangul | 0.906 | 0.975 |
+| X Hangul Serif and X Hangul | 0.916 | 0.982 |
 
 It is far from both, much further than they are from each other: its syllables have X Hangul's
 build, not a myeongjo's. The fonts were only measured, after the letters were drawn.

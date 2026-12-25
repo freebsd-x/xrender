@@ -329,7 +329,42 @@ uint32_t g_code = 0;      // the Latin letter being drawn (its base, if it has a
 
 constexpr double kFoot = 40;   // how far a foot goes out from its stem, at most
 struct Pen { double x, y; };   // half its width and height
-Pen pen() { return {g_half * 1.1, g_half * 0.52}; }
+Pen pen() { return {g_half * 1.08, g_half * 0.6}; }
+// The pen of the jamo being drawn: smaller than pen() where it's crowded (letterPen); x 0: none.
+Pen g_letterPen = {0, 0};
+Pen penNow() { return g_letterPen.x > 0 ? g_letterPen : pen(); }
+
+// A jamo's pen in a box wb by hb (in the em): in a crowded one (ㅃ, ㅍ, ㅆ) smaller, so that
+// white stays between two uprights, two level lines, and the legs of ㅅ. The lines' middles
+// keep a pen's half from the box's sides, so the pen and their places are worked out together.
+Pen letterPen(const Letter& l, double wb, double hb) {
+    std::vector<double> xs, ys;
+    double u0 = 1e9, u1 = -1e9;
+    bool slants = false;
+    for (const Step& s : l) {
+        if (s.kind == 'o') continue;
+        for (size_t i = 0; i + 3 < s.v.size(); i += 2) {
+            const double du = std::abs(s.v[i + 2] - s.v[i]), dv = std::abs(s.v[i + 3] - s.v[i + 1]);
+            if (du < 0.01 && dv > 5) xs.push_back(s.v[i]);
+            if (dv < 0.01 && du > 5) ys.push_back(s.v[i + 1]);
+            if (s.v.size() == 4 && du > 5 && dv > 5) slants = true;
+        }
+        for (size_t i = 0; i + 1 < s.v.size(); i += 2) u0 = std::min(u0, s.v[i]), u1 = std::max(u1, s.v[i]);
+    }
+    const auto closest = [](std::vector<double>& v) {
+        std::sort(v.begin(), v.end());
+        double d = 1e9;
+        for (size_t k = 1; k < v.size(); ++k) if (v[k] - v[k - 1] > 1) d = std::min(d, v[k] - v[k - 1]);
+        return d / 100;
+    };
+    const Pen full = pen();
+    const double kx = closest(xs), ky = closest(ys), ku = (u1 - u0) / 100;
+    double x = full.x, y = full.y;
+    if (kx < 1e6) x = std::min(x, kx * wb / (2.7 + 2 * kx));
+    if (slants && ku > 0) x = std::min(x, ku * wb / (4.4 + 2 * ku));
+    if (ky < 1e6) y = std::min(y, ky * hb / (3 + 2 * ky));
+    return {std::max(x, full.x * 0.5), std::max(y, full.y * 0.7)};
+}
 
 // From a line's middle to its side, going (tx, ty): where the pen's edge is furthest out.
 Pt side(Pen n, double tx, double ty) {
@@ -358,8 +393,8 @@ void finish(Pt e, double tx, double ty, double len, Pen n, bool free, bool corne
                    {e.x + n.x, y - b, true}, {e.x - n.x, y - b * 1.5, true}, {e.x - n.x - b * 0.25, y - b * 0.7, false}}, out);
         } else if (level && tx > 0 && (free || corner)) {
             const double u = std::min(n.x * 1.25, len * 0.2), x = corner ? e.x + n.x : e.x + n.y, y = e.y + n.y;
-            if (corner) shape({{x - u * 2.6, y, true}, {x - u * 1.0, y + u * 0.2, false}, {x - u * 0.75, y + u * 0.75, true}, {x + u * 0.15, y - u * 0.1, true}, {x, y - u, true}}, out);
-            else shape({{x - u * 2.4, y, true}, {x - u * 1.0, y + u * 0.2, false}, {x - u * 0.75, y + u * 0.75, true}, {x + u * 0.2, y - n.y, true}, {x - u * 0.2, y - 2 * n.y, true}, {x - u * 2.4, y - 2 * n.y, true}}, out);
+            if (corner) shape({{x - u * 2.6, y, true}, {x - u * 1.0, y + u * 0.2, false}, {x - u * 0.75, y + u * 0.5, true}, {x + u * 0.15, y - u * 0.1, true}, {x, y - u, true}}, out);
+            else shape({{x - u * 2.4, y, true}, {x - u * 1.0, y + u * 0.2, false}, {x - u * 0.75, y + u * 0.5, true}, {x + u * 0.2, y - n.y, true}, {x - u * 0.2, y - 2 * n.y, true}, {x - u * 2.4, y - 2 * n.y, true}}, out);
         }
         return;
     }
@@ -401,30 +436,7 @@ struct Line { std::vector<Pt> pts; bool closed; };
 void serifLines(const std::vector<Line>& lines, std::vector<Contour>& out) {
     double left = 1e9;
     for (const Line& l : lines) for (const Pt& p : l.pts) left = std::min(left, p.x);
-    // In a crowded jamo (ㅃ, ㅍ) the pen is smaller: some white stays between two uprights,
-    // two level lines, and the legs of ㅅ; never less than half as wide.
-    Pen most = pen();
-    if (!g_code) {
-        std::vector<double> xs, ys;
-        for (const Line& l : lines)
-            for (size_t k = 0; k + 1 < l.pts.size(); ++k) {
-                const Pt a = l.pts[k], b = l.pts[k + 1];
-                if (std::abs(a.x - b.x) < 1 && std::abs(a.y - b.y) > 1) xs.push_back(a.x);
-                if (std::abs(a.y - b.y) < 1 && std::abs(a.x - b.x) > 1) ys.push_back(a.y);
-            }
-        const auto closest = [](std::vector<double>& v) {
-            std::sort(v.begin(), v.end());
-            double d = 1e9;
-            for (size_t k = 1; k < v.size(); ++k) if (v[k] - v[k - 1] > 1) d = std::min(d, v[k] - v[k - 1]);
-            return d;
-        };
-        double x0 = 1e9, x1 = -1e9;
-        for (const Line& l : lines) for (const Pt& q : l.pts) x0 = std::min(x0, q.x), x1 = std::max(x1, q.x);
-        const bool slants = std::any_of(lines.begin(), lines.end(), [](const Line& l) { return l.pts.size() == 2 && std::abs(l.pts[0].x - l.pts[1].x) > 1 && std::abs(l.pts[0].y - l.pts[1].y) > 1; });
-        most = {std::min({most.x, closest(xs) / 2.7, slants ? (x1 - x0) / 4.4 : 1e9}), std::min(most.y, closest(ys) / 3)};
-        most.x = std::max(most.x, pen().x * 0.5);
-        most.y = std::max(most.y, pen().y * 0.7);
-    }
+    const Pen most = penNow();
     for (size_t li = 0; li < lines.size(); ++li) {
         const auto& p = lines[li].pts;
         const size_t segs = p.size() - 1;
@@ -515,6 +527,7 @@ void drawWith(const Letter& l, At at, double sx, double sy, std::vector<Contour>
             Contour outer, inner;
             if (g_serif) {
                 const Pen n = pen();
+                g_length += std::numbers::pi * (3 * (rx + ry) - std::sqrt((3 * rx + ry) * (rx + 3 * ry))) * ((n.x + n.y) / (2 * g_half) - 1);
                 arc(outer, c.x, c.y, rx + n.x, ry + n.y, 0, 2 * std::numbers::pi);
                 outer.pop_back();
                 shape(outer, out);
@@ -553,7 +566,9 @@ void drawWith(const Letter& l, At at, double sx, double sy, std::vector<Contour>
             continue;
         }
         if (g_serif && pts.size() > 1) {
-            for (size_t i = 0; i + 1 < pts.size(); ++i) g_length += std::hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+            // (Its length as a round pen's of the same ink: an upright counts for more than a level line.)
+            const Pen n = penNow();
+            for (size_t i = 0; i + 1 < pts.size(); ++i) g_length += std::hypot(n.x * (pts[i + 1].y - pts[i].y), n.y * (pts[i + 1].x - pts[i].x)) / g_half;
             lines.push_back({pts, closed});
             continue;
         }
@@ -573,8 +588,14 @@ void drawWith(const Letter& l, At at, double sx, double sy, std::vector<Contour>
 // A jamo's steps in its box (the box shrunk by half a line, so the lines stay in it).
 void draw(const Letter& l, Box box, std::vector<Contour>& out) {
     const double w = (g_right - g_left) / 100, hgt = (kTop - kBottom) / 100;
-    const double x0 = g_left + box.x0 * w + g_half, x1 = g_left + box.x1 * w - g_half;
-    const double y0 = kTop - box.y0 * hgt - g_half, y1 = kTop - box.y1 * hgt + g_half;
+    double ix = g_half, iy = g_half;
+    struct Back { ~Back() { g_letterPen = {0, 0}; } } back;
+    if (g_serif) {
+        g_letterPen = letterPen(l, (box.x1 - box.x0) * w, (box.y1 - box.y0) * hgt);
+        ix = g_letterPen.x, iy = g_letterPen.y;
+    }
+    const double x0 = g_left + box.x0 * w + ix, x1 = g_left + box.x1 * w - ix;
+    const double y0 = kTop - box.y0 * hgt - iy, y1 = kTop - box.y1 * hgt + iy;
     const auto at = [&](double u, double v) { return Pt{x0 + (x1 - x0) * u / 100, y0 + (y1 - y0) * v / 100, true}; };
     drawWith(l, at, std::abs(x1 - x0) / 100, std::abs(y1 - y0) / 100, out);
 }
@@ -988,7 +1009,7 @@ int main(int argc, char** argv) {
     std::nth_element(sorted.begin(), sorted.begin() + 5586, sorted.end());
     const double typical = sorted[5586];
     for (int s = 0; s < 11172; ++s) {
-        g_half = half * std::clamp(std::sqrt(typical / lengths[static_cast<size_t>(s)]), 0.88, 1.16);
+        g_half = half * std::clamp(std::sqrt(typical / lengths[static_cast<size_t>(s)]), g_serif ? 0.8 : 0.88, g_serif ? 1.32 : 1.16);
         add(0xAC00 + static_cast<uint32_t>(s), {syllable(s / 588, s % 588 / 28, s % 28)});
     }
     g_half = half;
