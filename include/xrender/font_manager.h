@@ -123,6 +123,9 @@ public:
     [[nodiscard]] static std::string xHangulFileFor(FontWeight weight) noexcept;
     // Then, the standard face of that weight, kept for what X Hangul hasn't; else nullptr.
     [[nodiscard]] static FontFace* standardFace(FontWeight weight, bool italic) noexcept;
+    // The same for a line whose face is `primary_face_id`: only if that is one of X Hangul's
+    // own from getFace (the desktop's text), not another family's (serif, monospace).
+    [[nodiscard]] static FontFace* standardFaceFor(uint32_t primary_face_id) noexcept;
 
     // Korean, Japanese and Chinese text the page's or UI's font lacks: the sans-serif
     // fontconfig gives for Korean (then Japanese, Chinese), or nullptr.

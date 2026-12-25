@@ -175,3 +175,21 @@ TEST(XHangulChoice, AMixedLineKeepsItsBaseline) {
         EXPECT_EQ(g.y_advance_, 0.0f);
     }
 }
+
+// Another family's text doesn't take what it lacks from the standard sans: a monospace or serif
+// line missing a letter gets what it got before the choice, never by way of standardFaceFor.
+TEST(XHangulChoice, AnotherFamilysTextIsLeftAlone) {
+    if (choice() != "all") GTEST_SKIP() << "X Hangul isn't the desktop's text here";
+    using fbx::xrender::FontStyle;
+    using fbx::xrender::FontWeight;
+    FontFace* regular = FontManager::getFace("", FontWeight::Regular, FontStyle::Normal);
+    ASSERT_NE(regular, nullptr);
+    EXPECT_NE(FontManager::standardFaceFor(static_cast<uint32_t>(regular->face_id_)), nullptr);
+    for (const char* family : {"serif", "monospace"}) {
+        FontFace* other = FontManager::getFace(family, FontWeight::Regular, FontStyle::Normal);
+        if (!other || other == regular) continue;
+        EXPECT_EQ(FontManager::standardFaceFor(static_cast<uint32_t>(other->face_id_)), nullptr) << family;
+    }
+    if (FontFace* italic = FontManager::getFace("", FontWeight::Regular, FontStyle::Italic); italic && italic != regular)
+        EXPECT_EQ(FontManager::standardFaceFor(static_cast<uint32_t>(italic->face_id_)), nullptr) << "italic";
+}

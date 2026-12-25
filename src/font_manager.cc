@@ -92,6 +92,9 @@ std::unordered_map<FaceKey, std::unique_ptr<FontFace>, FaceKeyHash> g_face_cache
 std::unordered_map<FaceKey, FontFace*, FaceKeyHash> g_face_substitutes;
 // The standard faces beside X Hangul when it's the desktop's text (getFace, standardFace).
 std::unordered_map<FaceKey, std::unique_ptr<FontFace>, FaceKeyHash> g_standard_faces;
+// The faces getFace gave X Hangul's file in place of the standard one: only their text takes
+// what's missing from the standard face (a page's serif or monospace text doesn't).
+std::unordered_set<uint32_t> g_x_hangul_text_faces;
 std::unique_ptr<FontFace> g_emoji_face;
 bool g_emoji_tried = false;   // (none installed: not looked for again at every glyph)
 std::unique_ptr<FontFace> g_last_resort_face;
@@ -328,6 +331,7 @@ void FontManager::addFontRoot(const std::string& dir, int fd) noexcept {
 void FontManager::cleanup() noexcept {
     std::lock_guard lk(g_mutex);
     g_standard_faces.clear();
+    g_x_hangul_text_faces.clear();
     g_face_cache.clear();
     g_emoji_face.reset();
     g_emoji_tried = false;
@@ -370,16 +374,22 @@ FontFace* FontManager::getFace(const std::string& family,
     // default family, in it; the standard face kept beside it for what it hasn't (Greek,
     // Cyrillic, signs: TextShaper), opened now, while it still can be (before the sandbox).
     // Upright only: X Hangul has no italic, and italic text keeps the standard italic.
+    bool in_x_hangul = false;
     if ((family.empty() || family == "sans-serif" || family == "sans") && style == FontStyle::Normal && textInXHangul()) {
         if (std::string x = xHangulFileFor(weight); !x.empty()) {
             auto standard = loadFace(path, weight, style);
             std::lock_guard lk(g_mutex);
             if (standard) g_standard_faces.emplace(key, std::move(standard));
             path = std::move(x);
+            in_x_hangul = true;
         }
     }
 
     auto face = loadFace(path, weight, style);
+    if (face && in_x_hangul) {
+        std::lock_guard lk(g_mutex);
+        g_x_hangul_text_faces.insert(static_cast<uint32_t>(face->face_id_));
+    }
     if (!face) {
         // Usually the sandbox: a face not opened before it can't be opened at all. Keep
         // the text showing in something already loaded, and don't try this one again.
@@ -811,6 +821,14 @@ FontFace* FontManager::standardFace(FontWeight weight, bool italic) noexcept {
     for (const auto& [key, f] : g_standard_faces)   // (another weight: better than none)
         if ((key.style == FontStyle::Italic) == italic && f) return f.get();
     return nullptr;
+}
+
+FontFace* FontManager::standardFaceFor(uint32_t primary_face_id) noexcept {
+    {
+        std::lock_guard lk(g_mutex);
+        if (!g_x_hangul_text_faces.contains(primary_face_id)) return nullptr;
+    }
+    return standardFace(weightOf(primary_face_id), isItalic(primary_face_id));
 }
 
 // The Korean sans: X Hangul if chosen (above), else the system's (fontconfig's pick for "ko"), else the desktop's own
