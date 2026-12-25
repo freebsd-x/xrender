@@ -110,7 +110,23 @@ jamo (ㅃ, ㅍ, ㅆ) the pen is smaller, so its white stays open. 3.6 MB at Regu
 
 A first version. By hangul_check it is less even than X Hangul: its darkest syllable (뺴) is
 0.129 from the median at Regular, X Hangul's 0.055. In Bold the doubles (ㅃ, ㅆ, ㅉ) look thin beside their
-vowels, and it isn't drawn for small text yet. Not yet compared with other serif Korean fonts.
+vowels, and it isn't drawn for small text yet.
+
+Against two serif Korean fonts by others, 2026-12-25, on all 11,172 syllables (the coarser
+measure of X Hangul Round's table):
+
+| | median | most alike |
+|---|---|---|
+| X Hangul Serif 400 and Nanum Myeongjo Regular | 0.336 | 0.816 (눗) |
+| X Hangul Serif 700 and Nanum Myeongjo Bold | 0.341 | 0.825 (둣) |
+| X Hangul Serif 400 and Noto Serif KR 400 | 0.353 | 0.870 (뚓) |
+| X Hangul Serif 700 and Noto Serif KR 700 | 0.382 | 0.881 (뚓) |
+| Nanum Myeongjo and Noto Serif KR: two designs by others | 0.890 | 0.993 (기) |
+| Nanum Myeongjo Regular and its Bold: one design | 0.958 | 0.993 |
+| X Hangul Serif and X Hangul | 0.906 | 0.975 |
+
+It is far from both, much further than they are from each other: its syllables have X Hangul's
+build, not a myeongjo's. The fonts were only measured, after the letters were drawn.
 
 ## Its own work
 
