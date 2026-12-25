@@ -7,6 +7,7 @@
 // A first version: the syllables are as even as the rules make them, not yet looked at
 // one by one.
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -83,7 +84,7 @@ bool load(const char* path) {
 
 // The Latin letters (latin.txt): by code point, their width and lines; the marks of letters
 // made of a letter and a mark; the kerning.
-struct Latin { uint32_t code; double width; Letter how; };
+struct Latin { uint32_t code; double width; Letter how; uint32_t base = 0; };   // base: a letter with a mark, its letter
 std::vector<Latin> g_latin;
 struct Kern { uint32_t left, right; double by; };
 std::vector<Kern> g_kerns;
@@ -165,7 +166,7 @@ bool loadLatin(const std::string& path) {
             continue;
         }
         const bool lower = (base >= 'a' && base <= 'z') || base == 0x131;
-        Latin l{code, b->width, b->how};
+        Latin l{code, b->width, b->how, base};
         const Letter put = moved(m->second.how, b->width / 2, m->second.above ? (lower ? 28 : 0) : 100);
         l.how.insert(l.how.end(), put.begin(), put.end());
         g_latin.push_back(std::move(l));
@@ -317,15 +318,214 @@ void bentLine(const std::vector<Pt>& pts, bool closed, std::vector<Contour>& out
     }
 }
 
+// ── X Hangul Serif (--serif) ──
+// The same lines drawn with a broad pen, held level: an oval, wide (upright lines thick) and
+// low (level ones thin). Lines end flat; what ends free is finished: in Hangul a beak at an
+// upright's top, a rise at a level line's right end and at a corner like ㄱ's, slanting lines
+// thinner towards their feet; in Latin feet on the uprights and slants, and small beaks on
+// the arms of E, T, L, Z.
+bool g_serif = false;
+uint32_t g_code = 0;      // the Latin letter being drawn (its base, if it has a mark); 0: Hangul
+
+constexpr double kFoot = 40;   // how far a foot goes out from its stem, at most
+struct Pen { double x, y; };   // half its width and height
+Pen pen() { return {g_half * 1.1, g_half * 0.52}; }
+
+// From a line's middle to its side, going (tx, ty): where the pen's edge is furthest out.
+Pt side(Pen n, double tx, double ty) {
+    const double nx = -ty, ny = tx, l = std::hypot(n.x * nx, n.y * ny);
+    return {n.x * n.x * nx / l, n.y * n.y * ny / l, true};
+}
+
+void shape(Contour c, std::vector<Contour>& out) { orient(c, false); out.push_back(std::move(c)); }
+
+double toSegment(Pt p, Pt a, Pt b) {
+    const double dx = b.x - a.x, dy = b.y - a.y, l = dx * dx + dy * dy;
+    const double t = l < 1e-9 ? 0 : std::clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / l, 0.0, 1.0);
+    return std::hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+}
+
+bool among(const char* set) { return g_code && g_code < 128 && std::string(set).find(static_cast<char>(g_code)) != std::string::npos; }
+
+// What finishes the end `e` of a line that goes `(tx, ty)` out through it (y up). `free`: nothing
+// else is there; `corner`: a line of the same stroke turns there. `left`: the letter's left edge.
+void finish(Pt e, double tx, double ty, double len, Pen n, bool free, bool corner, double left, std::vector<Contour>& out) {
+    const bool upright = std::abs(tx) < 0.12, level = std::abs(ty) < 0.12;
+    if (!g_code) {   // Hangul
+        if (upright && ty > 0 && free) {
+            const double b = std::min(n.x * 1.15, len * 0.16), y = e.y + n.y;
+            shape({{e.x - n.x - b, y - b * 0.1, true}, {e.x - n.x * 0.2, y + b * 0.35, true}, {e.x + n.x, y - b * 0.05, true},
+                   {e.x + n.x, y - b, true}, {e.x - n.x, y - b * 1.5, true}, {e.x - n.x - b * 0.25, y - b * 0.7, false}}, out);
+        } else if (level && tx > 0 && (free || corner)) {
+            const double u = std::min(n.x * 1.25, len * 0.2), x = corner ? e.x + n.x : e.x + n.y, y = e.y + n.y;
+            if (corner) shape({{x - u * 2.6, y, true}, {x - u * 1.0, y + u * 0.2, false}, {x - u * 0.75, y + u * 0.75, true}, {x + u * 0.15, y - u * 0.1, true}, {x, y - u, true}}, out);
+            else shape({{x - u * 2.4, y, true}, {x - u * 1.0, y + u * 0.2, false}, {x - u * 0.75, y + u * 0.75, true}, {x + u * 0.2, y - n.y, true}, {x - u * 0.2, y - 2 * n.y, true}, {x - u * 2.4, y - 2 * n.y, true}}, out);
+        }
+        return;
+    }
+    const bool letter = g_code < 128 ? std::isalpha(static_cast<int>(g_code)) != 0 : g_code == 0x131 || (g_code >= 0xC0 && g_code < 0x180);
+    const bool capital = letter && g_code < 128 && std::isupper(static_cast<int>(g_code));
+    if (!letter && !among("1247")) return;
+    const auto on = [&](double y) { return std::abs(e.y - y) < 3; };
+    const double reach = std::min(n.x * (upright ? 1.25 : 1.35), kFoot), thick = n.y * 1.9;
+    // A foot (or a cap) lying on the line at y: from x0 to x1, thicker in its middle, where the stem is.
+    const auto foot = [&](double x0, double x1, double y, double in) {
+        shape({{x0, y, true}, {x1, y, true}, {x1, y + in * thick * 0.6, true}, {e.x + n.x, y + in * thick, false}, {e.x + n.x * 0.98, y + in * thick * 2.2, true},
+               {e.x - n.x * 0.98, y + in * thick * 2.2, true}, {e.x - n.x, y + in * thick, false}, {x0, y + in * thick * 0.6, true}}, out);
+    };
+    if (upright && (on(0) || on(700) || on(504) || on(728) || on(-210))) {
+        const bool top = ty > 0;
+        const double y = e.y + (top ? n.y : -n.y), in = top ? -1 : 1;
+        if (!capital && letter && top) {   // a small letter's stem: a flag to the left
+            if (free && !among("agq")) shape({{e.x - n.x - reach, y - thick * 1.1, true}, {e.x + n.x, y + thick * 0.5, true}, {e.x + n.x, y - thick * 2, true}, {e.x - n.x, y - thick * 2, true}}, out);
+        } else if (free && !(top && among("14"))) {
+            const bool tail = !top && among("adu");
+            foot(tail ? e.x - n.x : e.x - n.x - reach, e.x + n.x + (tail ? reach * 0.8 : reach), y, in);
+        } else if (capital && std::abs(e.x - left) < 3) {
+            foot(e.x - n.x - reach, e.x + n.x, y, in);
+        }
+    } else if (!upright && !level && letter && free && (on(0) || on(700) || on(504))) {
+        const bool top = ty > 0;
+        const double y = e.y + (top ? n.y : -n.y), r = n.x + reach;
+        const double in = top ? -1 : 1;
+        shape({{e.x - r, y, true}, {e.x + r, y, true}, {e.x + r, y + in * thick * 0.6, true}, {e.x, y + in * thick * 1.4, true}, {e.x - r, y + in * thick * 0.6, true}}, out);
+    } else if (level && free && among("EFTLZz2")) {
+        const double h = n.x * 1.9, x = e.x + (tx > 0 ? n.y : -n.y), w = tx > 0 ? -1 : 1;
+        if (on(0)) shape({{x, e.y - n.y, true}, {x - w * n.y * 0.8, e.y + h, true}, {x + w * n.y * 0.6, e.y + h, true}, {x + w * n.x * 1.5, e.y + n.y, true}, {x + w * n.x * 1.5, e.y - n.y, true}}, out);
+        else if (on(700) || on(504)) shape({{x, e.y + n.y, true}, {x - w * n.y * 0.4, e.y - h, true}, {x + w * n.y * 0.8, e.y - h, true}, {x + w * n.x * 1.5, e.y - n.y, true}, {x + w * n.x * 1.5, e.y + n.y, true}}, out);
+    }
+}
+
+// All of a letter's lines (each its points in the em, and whether it's closed).
+struct Line { std::vector<Pt> pts; bool closed; };
+void serifLines(const std::vector<Line>& lines, std::vector<Contour>& out) {
+    double left = 1e9;
+    for (const Line& l : lines) for (const Pt& p : l.pts) left = std::min(left, p.x);
+    // In a crowded jamo (ㅃ, ㅍ) the pen is smaller: some white stays between two uprights,
+    // two level lines, and the legs of ㅅ; never less than half as wide.
+    Pen most = pen();
+    if (!g_code) {
+        std::vector<double> xs, ys;
+        for (const Line& l : lines)
+            for (size_t k = 0; k + 1 < l.pts.size(); ++k) {
+                const Pt a = l.pts[k], b = l.pts[k + 1];
+                if (std::abs(a.x - b.x) < 1 && std::abs(a.y - b.y) > 1) xs.push_back(a.x);
+                if (std::abs(a.y - b.y) < 1 && std::abs(a.x - b.x) > 1) ys.push_back(a.y);
+            }
+        const auto closest = [](std::vector<double>& v) {
+            std::sort(v.begin(), v.end());
+            double d = 1e9;
+            for (size_t k = 1; k < v.size(); ++k) if (v[k] - v[k - 1] > 1) d = std::min(d, v[k] - v[k - 1]);
+            return d;
+        };
+        double x0 = 1e9, x1 = -1e9;
+        for (const Line& l : lines) for (const Pt& q : l.pts) x0 = std::min(x0, q.x), x1 = std::max(x1, q.x);
+        const bool slants = std::any_of(lines.begin(), lines.end(), [](const Line& l) { return l.pts.size() == 2 && std::abs(l.pts[0].x - l.pts[1].x) > 1 && std::abs(l.pts[0].y - l.pts[1].y) > 1; });
+        most = {std::min({most.x, closest(xs) / 2.7, slants ? (x1 - x0) / 4.4 : 1e9}), std::min(most.y, closest(ys) / 3)};
+        most.x = std::max(most.x, pen().x * 0.5);
+        most.y = std::max(most.y, pen().y * 0.7);
+    }
+    for (size_t li = 0; li < lines.size(); ++li) {
+        const auto& p = lines[li].pts;
+        const size_t segs = p.size() - 1;
+        const auto way = [&](size_t i) { const double dx = p[i + 1].x - p[i].x, dy = p[i + 1].y - p[i].y, l = std::max(1e-9, std::hypot(dx, dy)); return Pt{dx / l, dy / l, true}; };
+        // Is anything else at this end of the line? (Its own neighbouring piece doesn't count.)
+        const auto isFree = [&](bool end) {
+            const Pt e = end ? p.back() : p.front();
+            for (size_t lj = 0; lj < lines.size(); ++lj)
+                for (size_t k = 0; k + 1 < lines[lj].pts.size(); ++k) {
+                    if (lj == li && std::min(segs - 1, end ? segs - 1 - k : k) < 6) continue;
+                    if (toSegment(e, lines[lj].pts[k], lines[lj].pts[k + 1]) < g_half * 0.8) return false;
+                }
+            return !lines[li].closed && std::hypot(p.back().x - p.front().x, p.back().y - p.front().y) > 1;
+        };
+        for (size_t i = 0; i < segs;) {   // a run: up to the next corner
+            size_t j = i + 1;
+            while (j < segs && way(j - 1).x * way(j).x + way(j - 1).y * way(j).y > 0.87) ++j;
+            const Pt first = way(i), last = way(j - 1);
+            const bool curve = j - i > 1, startCorner = i > 0 || lines[li].closed, endCorner = j < segs || lines[li].closed;
+            const bool startFree = !startCorner && isFree(false), endFree = !endCorner && isFree(true);
+            double len = 0;
+            for (size_t k = i; k < j; ++k) len += std::hypot(p[k + 1].x - p[k].x, p[k + 1].y - p[k].y);
+            Pen n = most;
+            const bool slant = !curve && std::abs(first.x) > 0.12 && std::abs(first.y) > 0.12;
+            if (g_code && slant) {   // Latin: a slant is thick going down to the right, thin the other way
+                const bool falls = first.x * first.y < 0;
+                const bool thick = among("Zz7") ? !falls : falls;
+                n = {thick ? n.x * 1.12 : n.y * 1.35, n.y};
+            }
+            if (g_code == 'N' && !slant) n.x = n.y * 1.35;
+            // Hangul's slanting lines and long curves: thinner towards a free foot on the left, from
+            // a thin start to a full foot on the right.
+            double from = 1, to = 1;
+            if (!g_code && (slant || curve) && endFree && last.y < -0.2) { if (last.x < 0) { from = 1.05; to = 0.4; } else { from = 0.6; to = 1.15; } }
+            if (!g_code && !slant && !curve && std::abs(first.x) < 0.12 && endFree && first.y < 0) to = 0.88;
+            // Flat ends, out past the last point as far as the pen reaches that way: right angles meet square.
+            const auto past = [&](const Pt& w) { return w.x == 0 && w.y == 0 ? 0 : 1 / std::hypot(w.x / n.x, w.y / n.y); };
+            // (A level line that ends on another stops inside it. A slant turning a corner has the
+            // pen's own oval there: a flat end would stick out of the other line.)
+            const auto reachPast = [&](const Pt& w, bool free, bool corner) {
+                if (corner && slant) return 0.0;
+                if (!free && !corner && std::abs(w.y) < 0.12) return n.y;
+                return static_cast<double>(past(w));
+            };
+            std::vector<Pt> l, r;
+            double gone = 0;
+            for (size_t k = i; k <= j; ++k) {
+                if (k > i) gone += std::hypot(p[k].x - p[k - 1].x, p[k].y - p[k - 1].y);
+                const Pt a = way(k > i ? k - 1 : k), b = way(k < j ? k : k - 1);
+                const double wl = std::hypot(a.x + b.x, a.y + b.y), tx = (a.x + b.x) / wl, ty = (a.y + b.y) / wl;
+                const double by = from + (to - from) * gone / std::max(1e-9, len);
+                const Pt o = side({n.x * by, n.y * std::max(by, 0.7)}, tx, ty);
+                const double ext = k == i && !curve ? -reachPast(first, startFree, startCorner) : k == j && !curve ? reachPast(last, endFree, endCorner) : 0;
+                l.push_back({p[k].x + ext * tx + o.x, p[k].y + ext * ty + o.y, true});
+                r.push_back({p[k].x + ext * tx - o.x, p[k].y + ext * ty - o.y, true});
+            }
+            Contour c = l;
+            c.insert(c.end(), r.rbegin(), r.rend());
+            shape(std::move(c), out);
+            const auto dot = [&](Pt e, double rx, double ry) { Contour d; arc(d, e.x, e.y, rx, ry, 0, 2 * std::numbers::pi); d.pop_back(); shape(std::move(d), out); };
+            if (curve) {
+                const bool ball = among("cfrj");
+                if (!startCorner) { if (ball && startFree && first.y < 0.9 && p[i].y > 300) dot(p[i], n.x * 1.1, n.x * 1.1); else dot(p[i], n.x * from * 0.8, n.y * 0.9); }
+                if (!endCorner) { if (ball && endFree && (g_code == 'j' || p[j].y > 300)) dot(p[j], n.x * 1.1, n.x * 1.1); else dot(p[j], n.x * to * 0.8, n.y * 0.9); }
+            }
+            if (endCorner && (slant || curve)) dot(p[j], n.x * 0.9, n.y);
+            if (startCorner && slant) dot(p[i], n.x * 0.9, n.y);
+            const bool straightStart = std::abs(way(i).x - 0) < 0.12 || std::abs(way(i).y) < 0.12 || slant, straightEnd = std::abs(last.x) < 0.12 || std::abs(last.y) < 0.12 || slant;
+            const double l0 = std::hypot(p[i + 1].x - p[i].x, p[i + 1].y - p[i].y), l1 = std::hypot(p[j].x - p[j - 1].x, p[j].y - p[j - 1].y);
+            if (straightStart && l0 > g_half * 1.5) finish(p[i], -first.x, -first.y, l0, n, startFree, false, left, out);
+            // (Only a corner that turns down, ㄱ's, has the rise.)
+            const bool down = j < segs && way(j).y < -0.7;
+            if (straightEnd && l1 > g_half * 1.5) finish(p[j], last.x, last.y, l1, n, endFree, endCorner && down, left, out);
+            i = j;
+        }
+    }
+}
+
 // A letter's steps, through `at` (the grid to the em) and the ovals' scales `sx`, `sy`.
 template <class At>
 void drawWith(const Letter& l, At at, double sx, double sy, std::vector<Contour>& out) {
+    std::vector<Line> lines;   // (Serif: drawn together at the end, each knowing the others)
     for (const Step& s : l) {
         if (s.kind == 'o' && s.v.size() >= 4) {
             const Pt c = at(s.v[0], s.v[1]);
             const double rx = sx * s.v[2], ry = sy * s.v[3];
             g_length += std::numbers::pi * (3 * (rx + ry) - std::sqrt((3 * rx + ry) * (rx + 3 * ry)));   // (Ramanujan)
             Contour outer, inner;
+            if (g_serif) {
+                const Pen n = pen();
+                arc(outer, c.x, c.y, rx + n.x, ry + n.y, 0, 2 * std::numbers::pi);
+                outer.pop_back();
+                shape(outer, out);
+                if (rx > n.x && ry > n.y) {
+                    arc(inner, c.x, c.y, rx - n.x, ry - n.y, 0, 2 * std::numbers::pi);
+                    inner.pop_back();
+                    orient(inner, true);
+                    out.push_back(inner);
+                }
+                continue;
+            }
             arc(outer, c.x, c.y, rx + g_half, ry + g_half, 0, 2 * std::numbers::pi);
             outer.pop_back();
             orient(outer, false);
@@ -342,6 +542,21 @@ void drawWith(const Letter& l, At at, double sx, double sy, std::vector<Contour>
         for (size_t i = 0; i + 1 < s.v.size(); i += 2) pts.push_back(at(s.v[i], s.v[i + 1]));
         const bool closed = s.kind == 'P' && pts.size() > 2;
         if (closed) pts.push_back(pts.front());
+        // (A dot is a line of no length: it has no way to go, and is round in Serif too.)
+        double longest = 0;
+        for (const Pt& q : pts) longest = std::max(longest, std::hypot(q.x - pts[0].x, q.y - pts[0].y));
+        if (g_serif && !pts.empty() && longest < 1e-6) {
+            Contour d;
+            arc(d, pts[0].x, pts[0].y, g_half * 1.25, g_half * 1.25, 0, 2 * std::numbers::pi);
+            d.pop_back();
+            shape(std::move(d), out);
+            continue;
+        }
+        if (g_serif && pts.size() > 1) {
+            for (size_t i = 0; i + 1 < pts.size(); ++i) g_length += std::hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+            lines.push_back({pts, closed});
+            continue;
+        }
         if (g_bend > 0 && pts.size() > 2) {
             bentLine(pts, closed, out);
             continue;
@@ -352,6 +567,7 @@ void drawWith(const Letter& l, At at, double sx, double sy, std::vector<Contour>
         }
         if (pts.size() == 1) out.push_back(stroke(pts[0], pts[0]));
     }
+    if (!lines.empty()) serifLines(lines, out);
 }
 
 // A jamo's steps in its box (the box shrunk by half a line, so the lines stay in it).
@@ -367,6 +583,8 @@ void draw(const Letter& l, Box box, std::vector<Contour>& out) {
 // Each side gets kSide more than latin.txt draws (its sides there are where the lines' middles
 // may go; the round lines need more room than that).
 constexpr double kLatin = 7, kSide = 5;
+// (Serif: room for a foot too, and 24 units past it; a stem is 9 from its letter's side.)
+double sideRoom() { return g_serif ? (pen().x + std::min(pen().x * 1.25, kFoot) + 24) / kLatin - 9 : kSide; }
 // A sign of Korean text (latin.txt's section of them: ※ 「 」 、 。) is a syllable wide, whatever
 // width it's drawn on. In Mono only those a terminal gives two cells (from U+2E80; ※ has one).
 bool syllableWide(const Latin& l) { return g_mono ? l.code >= 0x2E80 : l.width >= 120; }
@@ -374,7 +592,7 @@ bool syllableWide(const Latin& l) { return g_mono ? l.code >= 0x2E80 : l.width >
 // in Mono every other one 500, one cell.
 int latinAdvance(const Latin& l) {
     if (syllableWide(l)) return g_advance;
-    return g_mono ? 500 : static_cast<int>(std::lround((l.width + 2 * kSide) * kLatin));
+    return g_mono ? 500 : static_cast<int>(std::lround((l.width + 2 * sideRoom()) * kLatin));
 }
 // Drawn in its advance: what's wider than the room there narrowed (its points, not its lines:
 // they keep their width), what's narrower in the middle.
@@ -386,10 +604,11 @@ std::vector<Contour> latinGlyph(const Latin& l) {
     std::vector<Contour> out;
     const double keep = g_half;
     if (g_mono) g_half *= kMonoLatin;
-    struct Back { double& h; double v; ~Back() { h = v; } } back{g_half, keep};
-    const double room = latinAdvance(l) / kLatin - 2 * kSide;
+    g_code = l.base ? l.base : l.code;
+    struct Back { double& h; double v; ~Back() { h = v; g_code = 0; } } back{g_half, keep};
+    const double room = latinAdvance(l) / kLatin - 2 * sideRoom();
     const double sx = l.width > room ? room / l.width : 1, dx = l.width < room ? (room - l.width) / 2 : 0;
-    drawWith(l.how, [&](double u, double v) { return Pt{(u * sx + dx + kSide) * kLatin, (100 - v) * kLatin, true}; }, kLatin * sx, kLatin, out);
+    drawWith(l.how, [&](double u, double v) { return Pt{(u * sx + dx + sideRoom()) * kLatin, (100 - v) * kLatin, true}; }, kLatin * sx, kLatin, out);
     return out;
 }
 
@@ -418,7 +637,7 @@ Kind kindOf(int v) {
 // A consonant (or a double, two of it) in a box.
 void consonant(const std::string& jamo, char where, Box b, std::vector<Contour>& out) {
     if (const auto two = kTwo.find(jamo); two != kTwo.end()) {
-        const double mid = (b.x0 + b.x1) / 2, gap = (b.x1 - b.x0) * 0.04;
+        const double mid = (b.x0 + b.x1) / 2, gap = (b.x1 - b.x0) * (g_serif ? 0.07 : 0.04);
         consonant(two->second.first, where, {b.x0, b.y0, mid - gap, b.y1}, out);
         consonant(two->second.second, where, {mid + gap, b.y0, b.x1, b.y1}, out);
         return;
@@ -710,7 +929,7 @@ bool write(const char* path, const std::vector<Glyph>& glyphs, const std::vector
 
 int main(int argc, char** argv) {
     if (argc < 3) {
-        std::fprintf(stderr, "usage: hangul_font hangul.txt out.ttf [--weight=400] [--name=\"X Hangul\"] [--mono] [--round]\n");
+        std::fprintf(stderr, "usage: hangul_font hangul.txt out.ttf [--weight=400] [--name=\"X Hangul\"] [--mono] [--round] [--serif]\n");
         return 2;
     }
     int weight = 400;
@@ -723,6 +942,7 @@ int main(int argc, char** argv) {
         else if (a.rfind("--latin=", 0) == 0) latin = a.substr(8);
         else if (a == "--mono") g_mono = true;
         else if (a == "--round") g_bend = 150;
+        else if (a == "--serif") g_serif = true;
     }
     // X Hangul Mono: a syllable two cells of 500, its square as wide as X Hangul's, in the middle;
     // the Latin letters one cell each, the narrow ones in their own forms (latin-mono.txt, beside
@@ -734,6 +954,7 @@ int main(int argc, char** argv) {
     }
     // X Hangul Round: its corners bent (bentLine), its lines a little heavier.
     if (g_bend > 0 && family == "X Hangul") family = "X Hangul Round";
+    if (g_serif && family == "X Hangul") family = "X Hangul Serif";
     // A line's width by the weight: 300 light, 400 regular, 600 semibold, 700 bold.
     g_half = weight <= 300 ? 23 : weight <= 400 ? 34 : weight <= 600 ? 45 : 53;
     if (g_bend > 0) g_half *= 1.12;

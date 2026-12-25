@@ -100,6 +100,18 @@ coarser measure than the one below, so not to be compared with its numbers):
 It is further from each than they are from each other; the most alike are plain syllables of
 straight lines. The fonts were only measured, after the letters were drawn.
 
+## X Hangul Serif
+
+`hangul_font … --serif`: the same letters from the same two files, drawn with a broad pen
+instead of a round one: uprights thick, level lines thin. In Hangul an upright has a beak at
+its top, a level line a rise at its right end, and slanting lines thin towards their feet;
+in Latin the stems have feet, and the letters more room at their sides for them. In a crowded
+jamo (ㅃ, ㅍ, ㅆ) the pen is smaller, so its white stays open. 3.6 MB at Regular, 3.5 at Bold.
+
+A first version. By hangul_check it is less even than X Hangul: its darkest syllable (뺴) is
+0.129 from the median at Regular, X Hangul's 0.055. In Bold the doubles (ㅃ, ㅆ, ㅉ) look thin beside their
+vowels, and it isn't drawn for small text yet. Not yet compared with other serif Korean fonts.
+
 ## Its own work
 
 Every form here was written as lines and arcs on a 100-unit grid in `hangul.txt` and
