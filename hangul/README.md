@@ -77,6 +77,15 @@ At 13 px its Latin has about as little white filling in as DejaVu Sans Mono's (R
 0.016 against 0.013, Bold 0.012 against 0.013; @ the worst, 0.13). Its Latin and DejaVu
 Sans Mono's come out 0.889 alike by the measure below, as any two sans fonts' do.
 
+## X Hangul Round
+
+`hangul_font … --round`: the same letters from the same two files, softer. Where a line
+turns a corner it bends instead, from 150 units before to 150 after (a sharper corner from
+nearer, so V, M and Z keep their points; never past 45% of a side), and its lines are 12%
+heavier. 5.0 MB at Regular, 5.5 at Bold. Against NanumGothic, every third syllable, by a
+measure like the one below but coarser (not to be compared with its numbers), it comes out
+0.542, X Hangul 0.548. Not yet compared with other round Korean fonts.
+
 ## Its own work
 
 Every form here was written as lines and arcs on a 100-unit grid in `hangul.txt` and

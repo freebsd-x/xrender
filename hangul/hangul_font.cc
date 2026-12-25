@@ -251,6 +251,72 @@ Contour stroke(Pt a, Pt b) {
     return c;
 }
 
+// X Hangul Round (--round): where a line turns a corner it bends instead, from this far before
+// the corner to as far after (in the em); 0 for the others.
+double g_bend = 0;
+
+// A bend's line, along the quadratic a, corner, b: one contour of both its sides, each two
+// curves (its ends lie under the round ends of the lines it joins). Where it's too tight to
+// have an inner side, the lines it joins cover that, and it's closed along its ends.
+void bend(Pt a, Pt corner, Pt b, std::vector<Contour>& out) {
+    struct At { Pt p; double tx, ty; };   // a point of it, and the way it goes there
+    const auto at = [&](double t) {
+        const double u = 1 - t;
+        const double dx = u * (corner.x - a.x) + t * (b.x - corner.x), dy = u * (corner.y - a.y) + t * (b.y - corner.y), l = std::hypot(dx, dy);
+        return At{{u * u * a.x + 2 * u * t * corner.x + t * t * b.x, u * u * a.y + 2 * u * t * corner.y + t * t * b.y, true}, dx / l, dy / l};
+    };
+    const At on[3] = {at(0), at(0.5), at(1)};
+    const double turn = on[0].tx * on[2].ty - on[0].ty * on[2].tx;   // left (y up) if positive
+    const double outer = turn > 0 ? -g_half : g_half;
+    const auto off = [](const At& m, double by) { return Pt{m.p.x - m.ty * by, m.p.y + m.tx * by, true}; };
+    // Between two points of a side, where their ways meet.
+    const auto middle = [&](const At& m, const At& n, double by) {
+        const Pt p = off(m, by), q = off(n, by);
+        const double k = ((q.x - p.x) * n.ty - (q.y - p.y) * n.tx) / (m.tx * n.ty - m.ty * n.tx);
+        return Pt{p.x + k * m.tx, p.y + k * m.ty, false};
+    };
+    for (int i = 0; i < 8; ++i) g_length += std::hypot(at((i + 1) / 8.0).p.x - at(i / 8.0).p.x, at((i + 1) / 8.0).p.y - at(i / 8.0).p.y);
+    // (Tightest in the middle of an even bend: how far its circle's middle is there.)
+    const double ex = 2 * (a.x - 2 * corner.x + b.x), ey = 2 * (a.y - 2 * corner.y + b.y), vx = b.x - a.x, vy = b.y - a.y, v = std::hypot(vx, vy);
+    const bool tight = v * v * v <= g_half * 1.05 * std::abs(vx * ey - vy * ex);
+    Contour c = {off(on[0], outer), middle(on[0], on[1], outer), off(on[1], outer), middle(on[1], on[2], outer), off(on[2], outer)};
+    if (tight) {
+        c.push_back(on[2].p);
+        c.push_back(on[0].p);
+    } else {
+        for (const Pt& p : {off(on[2], -outer), middle(on[2], on[1], -outer), off(on[1], -outer), middle(on[1], on[0], -outer), off(on[0], -outer)}) c.push_back(p);
+    }
+    orient(c, false);
+    out.push_back(c);
+}
+
+// The line through pts with its corners bent (a turn of 30 degrees or more: less is a curve's
+// own piece). A right angle bends from g_bend away, a sharper one from nearer, so V and Z keep
+// their points; never past 45% of a side.
+void bentLine(const std::vector<Pt>& pts, bool closed, std::vector<Contour>& out) {
+    const size_t n = pts.size() - (closed ? 1 : 0);   // (closed: the last is the first again)
+    std::vector<Pt> in(n), from(n);                    // where the line comes into a corner, and leaves it
+    for (size_t i = 0; i < n; ++i) {
+        in[i] = from[i] = pts[i];
+        if (!closed && (i == 0 || i + 1 == n)) continue;
+        const Pt a = pts[(i + n - 1) % n], c = pts[i], b = pts[(i + 1) % n];
+        const double la = std::hypot(a.x - c.x, a.y - c.y), lb = std::hypot(b.x - c.x, b.y - c.y);
+        if (la < 1e-6 || lb < 1e-6) continue;
+        const double cosine = ((a.x - c.x) * (b.x - c.x) + (a.y - c.y) * (b.y - c.y)) / (la * lb);   // of the angle inside
+        const double inside = std::acos(std::clamp(cosine, -1.0, 1.0));
+        if (std::numbers::pi - inside < std::numbers::pi / 6) continue;
+        const double d = std::min({g_bend * std::min(1.0, inside / (std::numbers::pi / 2)), 0.45 * la, 0.45 * lb});
+        in[i] = {c.x + (a.x - c.x) * d / la, c.y + (a.y - c.y) * d / la, true};
+        from[i] = {c.x + (b.x - c.x) * d / lb, c.y + (b.y - c.y) * d / lb, true};
+        bend(in[i], c, from[i], out);
+    }
+    for (size_t i = 0; i + 1 < n + (closed ? 1 : 0); ++i) {
+        const Pt a = from[i], b = in[(i + 1) % n];
+        out.push_back(stroke(a, b));
+        g_length += std::hypot(b.x - a.x, b.y - a.y);
+    }
+}
+
 // A letter's steps, through `at` (the grid to the em) and the ovals' scales `sx`, `sy`.
 template <class At>
 void drawWith(const Letter& l, At at, double sx, double sy, std::vector<Contour>& out) {
@@ -274,7 +340,12 @@ void drawWith(const Letter& l, At at, double sx, double sy, std::vector<Contour>
         }
         std::vector<Pt> pts;
         for (size_t i = 0; i + 1 < s.v.size(); i += 2) pts.push_back(at(s.v[i], s.v[i + 1]));
-        if (s.kind == 'P' && pts.size() > 2) pts.push_back(pts.front());
+        const bool closed = s.kind == 'P' && pts.size() > 2;
+        if (closed) pts.push_back(pts.front());
+        if (g_bend > 0 && pts.size() > 2) {
+            bentLine(pts, closed, out);
+            continue;
+        }
         for (size_t i = 0; i + 1 < pts.size(); ++i) {
             out.push_back(stroke(pts[i], pts[i + 1]));
             g_length += std::hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
@@ -639,7 +710,7 @@ bool write(const char* path, const std::vector<Glyph>& glyphs, const std::vector
 
 int main(int argc, char** argv) {
     if (argc < 3) {
-        std::fprintf(stderr, "usage: hangul_font hangul.txt out.ttf [--weight=400] [--name=\"X Hangul\"]\n");
+        std::fprintf(stderr, "usage: hangul_font hangul.txt out.ttf [--weight=400] [--name=\"X Hangul\"] [--mono] [--round]\n");
         return 2;
     }
     int weight = 400;
@@ -651,6 +722,7 @@ int main(int argc, char** argv) {
         else if (a.rfind("--name=", 0) == 0) family = a.substr(7);
         else if (a.rfind("--latin=", 0) == 0) latin = a.substr(8);
         else if (a == "--mono") g_mono = true;
+        else if (a == "--round") g_bend = 150;
     }
     // X Hangul Mono: a syllable two cells of 500, its square as wide as X Hangul's, in the middle;
     // the Latin letters one cell each, the narrow ones in their own forms (latin-mono.txt, beside
@@ -660,8 +732,11 @@ int main(int argc, char** argv) {
         g_left = 50; g_right = 950;
         if (family == "X Hangul") family = "X Hangul Mono";
     }
+    // X Hangul Round: its corners bent (bentLine), its lines a little heavier.
+    if (g_bend > 0 && family == "X Hangul") family = "X Hangul Round";
     // A line's width by the weight: 300 light, 400 regular, 600 semibold, 700 bold.
     g_half = weight <= 300 ? 23 : weight <= 400 ? 34 : weight <= 600 ? 45 : 53;
+    if (g_bend > 0) g_half *= 1.12;
     const std::string style = weight <= 300 ? "Light" : weight <= 400 ? "Regular" : weight <= 600 ? "SemiBold" : "Bold";
     if (!load(argv[1])) { std::fprintf(stderr, "hangul_font: can't read %s\n", argv[1]); return 1; }
     std::vector<Glyph> glyphs;
