@@ -192,6 +192,7 @@ constexpr int kEm = 1000;
 // A syllable's advance: 940, or in X Hangul Mono (--mono) 1000, two of its Latin letters' 500.
 int g_advance = 940;
 bool g_mono = false;
+bool g_thin_doubles = false;   // Mono's bold (consonant)
 // The syllable's square in the em, y up: its middle on the Latin capitals' (DejaVu's 729 / 2).
 // As big as leaves 20 units each side: small text (11-13 px) has room inside a syllable
 // for its gaps, and the space between syllables is no more than a letter's.
@@ -658,6 +659,12 @@ Kind kindOf(int v) {
 // A consonant (or a double, two of it) in a box.
 void consonant(const std::string& jamo, char where, Box b, std::vector<Contour>& out) {
     if (const auto two = kTwo.find(jamo); two != kTwo.end()) {
+        // Mono's bold, read at a terminal's 13 px: a double's lines are thinner (half their
+        // width 36 beside a vowel, 42 with more room), or its two letters' run together (ㅆ's
+        // four legs were a blot).
+        const double keep = g_half;
+        struct Back { double v; ~Back() { g_half = v; } } back{keep};
+        if (g_thin_doubles) g_half = std::min(g_half, b.x1 - b.x0 < 62 ? 36.0 : 42.0);
         const double mid = (b.x0 + b.x1) / 2, gap = (b.x1 - b.x0) * (g_serif ? 0.07 : 0.04);
         consonant(two->second.first, where, {b.x0, b.y0, mid - gap, b.y1}, out);
         consonant(two->second.second, where, {mid + gap, b.y0, b.x1, b.y1}, out);
@@ -978,6 +985,7 @@ int main(int argc, char** argv) {
     if (g_serif && family == "X Hangul") family = "X Hangul Serif";
     // A line's width by the weight: 300 light, 400 regular, 600 semibold, 700 bold.
     g_half = weight <= 300 ? 23 : weight <= 400 ? 34 : weight <= 600 ? 45 : 53;
+    g_thin_doubles = g_mono && weight >= 600;
     if (g_bend > 0) g_half *= 1.12;
     const std::string style = weight <= 300 ? "Light" : weight <= 400 ? "Regular" : weight <= 600 ? "SemiBold" : "Bold";
     if (!load(argv[1])) { std::fprintf(stderr, "hangul_font: can't read %s\n", argv[1]); return 1; }
