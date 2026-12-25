@@ -1,0 +1,36 @@
+# X Hangul Mono: its own forms of the letters a cell of one width needs another way, read before
+# latin.txt (which has the rest, each narrowed or centred in its cell by the builder). As
+# latin.txt: letter | width | how, on the same grid; 61 wide is the cell's whole room (500 units).
+# Each one told apart from the letters like it, at a glance, as code needs: i l I 1 | and
+# 0 O o; the narrow ones given feet and arms so a cell isn't mostly empty (r and f none:
+# with one, r read as I in "rm -rf").
+
+# ── Lower case ──
+# m's three stems near the cell's edges: narrowed, Bold's filled in; at the edges, it ran into n.
+m | 61 | p 3 28 3 100 a 16.75 50 13.75 22 180 360 p 30.5 50 30.5 100 a 44.25 50 13.75 22 180 360 p 58 50 58 100
+i | 61 | p 14 28 31 28 31 100 p 10 100 52 100 p 31 4 31 4
+ı | 61 | p 14 28 31 28 31 100 p 10 100 52 100
+j | 61 | p 16 28 40 28 40 110 a 22 110 18 20 0 130 p 40 4 40 4
+l | 61 | p 12 -4 30 -4 30 82 a 48 82 18 18 90 180 p 48 100 54 100
+r | 61 | p 8 28 22 28 22 100 a 47 60 25 32 180 292
+f | 61 | p 24 100 24 18 a 42 18 18 18 180 300 p 6 32 52 32
+t | 61 | p 24 6 24 82 a 42 82 18 18 90 180 p 42 100 54 96 p 6 30 52 30
+
+# ── Capitals ──
+I | 61 | p 14 0 47 0 p 30.5 0 30.5 100 p 14 100 47 100
+
+# ── Figures ──
+# 1 with a foot; 0 with a mark in it, never an O.
+1 | 61 | p 12 18 32 0 32 100 p 12 100 52 100
+0 | 61 | o 30.5 50 27 50 p 30.5 42 30.5 58
+
+# ── Signs ──
+# Code is read by its punctuation: the dots bigger than latin.txt's (a round dot about 110 units
+# across, its line's 68), so . , : ; are seen at 13 px.
+. | 61 | o 30.5 95 3 3
+, | 61 | o 30.5 95 3 3 p 33 99 25 118
+: | 61 | o 30.5 42 3 3 o 30.5 95 3 3
+; | 61 | o 30.5 42 3 3 o 30.5 95 3 3 p 33 99 25 118
+# @ and % drawn for a cell (narrowed from latin.txt's, their rings' holes closed).
+@ | 61 | o 31 58 9 15 p 40 43 40 76 q 40 86 48 86 q 59 86 59 58 q 59 8 31 8 q 2 8 2 56 q 2 106 31 106 q 44 106 52 100
+% | 61 | o 14 20 12 18 o 47 80 12 18 p 56 2 5 98

@@ -111,6 +111,12 @@ Letter moved(const Letter& l, double dx, double dy) {
     return out;
 }
 
+bool haveLatin(uint32_t code) {
+    return std::any_of(g_latin.begin(), g_latin.end(), [&](const Latin& l) { return l.code == code; });
+}
+
+// (Read twice for X Hangul Mono: its own forms first, then latin.txt for the rest; a letter
+// made of a letter and a mark is made from whichever of its letter was read.)
 bool loadLatin(const std::string& path) {
     std::ifstream f(path);
     if (!f) return false;
@@ -146,11 +152,12 @@ bool loadLatin(const std::string& path) {
             if (bc.size() == 1) made.emplace_back(cps[0], bc[0], mark);
             continue;
         }
-        g_latin.push_back({cps[0], std::stod(second), parse(third)});
+        if (!haveLatin(cps[0])) g_latin.push_back({cps[0], std::stod(second), parse(third)});   // (one read first stays)
     }
     // A letter and a mark: the mark about the letter's middle, on its top (x-height, 28, for
     // lower case and ı; 0 for capitals) or its baseline.
     for (const auto& [code, base, mark] : made) {
+        if (haveLatin(code)) continue;
         const auto b = std::find_if(g_latin.begin(), g_latin.end(), [&](const Latin& l) { return l.code == base; });
         const auto m = marks.find(mark);
         if (b == g_latin.end() || m == marks.end()) {
@@ -181,12 +188,13 @@ struct Pt { double x, y; bool on; };
 using Contour = std::vector<Pt>;
 
 constexpr int kEm = 1000;
-// A syllable's advance.
+// A syllable's advance: 940, or in X Hangul Mono (--mono) 1000, two of its Latin letters' 500.
 int g_advance = 940;
+bool g_mono = false;
 // The syllable's square in the em, y up: its middle on the Latin capitals' (DejaVu's 729 / 2).
 // As big as leaves 20 units each side: small text (11-13 px) has room inside a syllable
 // for its gaps, and the space between syllables is no more than a letter's.
-double g_left = 20, g_right = 920;
+double g_left = 20, g_right = 920;   // (Mono: the same width, in its 1000: 50 and 950)
 constexpr double kTop = 835, kBottom = -105;
 double g_half = 36;   // half a line's width (--weight)
 double g_length = 0;  // the lines drawn since it was zeroed: their length in the em (for the ink)
@@ -289,17 +297,25 @@ void draw(const Letter& l, Box box, std::vector<Contour>& out) {
 // may go; the round lines need more room than that).
 constexpr double kLatin = 7, kSide = 5;
 // A sign of Korean text (latin.txt's section of them: ※ 「 」 、 。) is a syllable wide, whatever
-// width it's drawn on.
-bool syllableWide(const Latin& l) { return l.width >= 120; }
-// Its advance: as wide as latin.txt draws it and its sides; a sign of Korean text a syllable's.
+// width it's drawn on. In Mono only those a terminal gives two cells (from U+2E80; ※ has one).
+bool syllableWide(const Latin& l) { return g_mono ? l.code >= 0x2E80 : l.width >= 120; }
+// Its advance: as wide as latin.txt draws it and its sides; a sign of Korean text a syllable's;
+// in Mono every other one 500, one cell.
 int latinAdvance(const Latin& l) {
     if (syllableWide(l)) return g_advance;
-    return static_cast<int>(std::lround((l.width + 2 * kSide) * kLatin));
+    return g_mono ? 500 : static_cast<int>(std::lround((l.width + 2 * kSide) * kLatin));
 }
 // Drawn in its advance: what's wider than the room there narrowed (its points, not its lines:
 // they keep their width), what's narrower in the middle.
+// In Mono its lines are heavier by kMonoLatin: a terminal's text is read letter by letter, small,
+// and at X Hangul's weight it came out lighter than the terminals' usual (70 units against
+// DejaVu Sans Mono's 90). The Korean keeps its weight: a syllable has more lines.
+constexpr double kMonoLatin = 1.15;
 std::vector<Contour> latinGlyph(const Latin& l) {
     std::vector<Contour> out;
+    const double keep = g_half;
+    if (g_mono) g_half *= kMonoLatin;
+    struct Back { double& h; double v; ~Back() { h = v; } } back{g_half, keep};
     const double room = latinAdvance(l) / kLatin - 2 * kSide;
     const double sx = l.width > room ? room / l.width : 1, dx = l.width < room ? (room - l.width) / 2 : 0;
     drawWith(l.how, [&](double u, double v) { return Pt{(u * sx + dx + kSide) * kLatin, (100 - v) * kLatin, true}; }, kLatin * sx, kLatin, out);
@@ -516,11 +532,12 @@ bool write(const char* path, const std::vector<Glyph>& glyphs, const std::vector
     for (int i = 0; i < 8; ++i) maxp.u16(0);
 
     Bytes os2;
-    os2.u16(4); os2.u16(g_advance); os2.u16(weight); os2.u16(5); os2.u16(0);   // version, avg width, weight, width, fsType: installable
+    os2.u16(4); os2.u16(g_mono ? 500 : g_advance); os2.u16(weight); os2.u16(5); os2.u16(0);   // version, avg width, weight, width, fsType: installable
     for (const int v : {650, 600, 0, 75, 650, 600, 0, 350, 50, 300}) os2.u16(v);   // sub/superscript, strikeout
     os2.u16(0x0800);                                            // Korean, sans
     os2.u8(2); os2.u8(11); os2.u8(weight >= 700 ? 8 : weight >= 600 ? 7 : weight <= 300 ? 4 : 5);
-    for (int i = 0; i < 7; ++i) os2.u8(0);                     // panose
+    os2.u8(g_mono ? 9 : 0);                                   // panose: proportion (9, monospaced)
+    for (int i = 0; i < 6; ++i) os2.u8(0);
     os2.u32(0); os2.u32(1u << (52 - 32) | 1u << (56 - 32)); os2.u32(0); os2.u32(0);   // compatibility jamo, syllables
     os2.s += "FBX ";
     os2.u16(weight >= 700 ? 0x20 : weight == 400 ? 0x40 : 0); os2.u16(0x0020); os2.u16(0xD7A3);
@@ -574,7 +591,8 @@ bool write(const char* path, const std::vector<Glyph>& glyphs, const std::vector
 
     Bytes post;
     post.u32(0x00030000); post.u32(0); post.u16(-100); post.u16(50);
-    for (int i = 0; i < 5; ++i) post.u32(0);
+    post.u32(g_mono ? 1 : 0);                                   // isFixedPitch
+    for (int i = 0; i < 4; ++i) post.u32(0);
 
     // kern: the classic table, version 0, one horizontal subtable of pairs (HarfBuzz and
     // FreeType use it where there's no GPOS).
@@ -632,17 +650,31 @@ int main(int argc, char** argv) {
         if (a.rfind("--weight=", 0) == 0) weight = std::stoi(a.substr(9));
         else if (a.rfind("--name=", 0) == 0) family = a.substr(7);
         else if (a.rfind("--latin=", 0) == 0) latin = a.substr(8);
+        else if (a == "--mono") g_mono = true;
+    }
+    // X Hangul Mono: a syllable two cells of 500, its square as wide as X Hangul's, in the middle;
+    // the Latin letters one cell each, the narrow ones in their own forms (latin-mono.txt, beside
+    // latin.txt, in place of theirs); no kerning (a cell is a cell).
+    if (g_mono) {
+        g_advance = 1000;
+        g_left = 50; g_right = 950;
+        if (family == "X Hangul") family = "X Hangul Mono";
     }
     // A line's width by the weight: 300 light, 400 regular, 600 semibold, 700 bold.
     g_half = weight <= 300 ? 23 : weight <= 400 ? 34 : weight <= 600 ? 45 : 53;
     const std::string style = weight <= 300 ? "Light" : weight <= 400 ? "Regular" : weight <= 600 ? "SemiBold" : "Bold";
     if (!load(argv[1])) { std::fprintf(stderr, "hangul_font: can't read %s\n", argv[1]); return 1; }
     std::vector<Glyph> glyphs;
+    if (g_mono) {
+        const std::string mono = latin.substr(0, latin.rfind('/') + 1) + "latin-mono.txt";
+        if (!loadLatin(mono)) { std::fprintf(stderr, "hangul_font: can't read %s\n", mono.c_str()); return 1; }
+    }
     if (!loadLatin(latin)) { std::fprintf(stderr, "hangul_font: can't read %s\n", latin.c_str()); return 1; }
+    if (g_mono) g_kerns.clear();
     std::vector<std::pair<uint32_t, int>> codes;   // code point, glyph
     const auto add = [&](uint32_t code, Glyph g) { codes.push_back({code, static_cast<int>(glyphs.size())}); glyphs.push_back(std::move(g)); };
     glyphs.push_back({});                                               // .notdef
-    add(0x20, {{}, 300});                                               // a space: as wide as Korean text's
+    add(0x20, {{}, g_mono ? 500 : 300});                                // a space: as wide as Korean text's (Mono: a cell)
     for (const Latin& l : g_latin) add(l.code, {latinGlyph(l), latinAdvance(l)});
     add(0x3000, {{}, g_advance});                                        // the ideographic space, a syllable's
     for (uint32_t c = 0x3131; c <= 0x3163; ++c) add(c, {alone(c)});

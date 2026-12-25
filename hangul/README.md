@@ -1,7 +1,7 @@
 # X Hangul
 
 Our own Korean font, with its own English letters, drawn here (manifest `OWN-FONTS.md`,
-steps 2 and 3). `latin.txt` draws a–z, A–Z, 0–9 and the common signs in the same lines,
+steps 2 and 3), and X Hangul Mono for a terminal (below). `latin.txt` draws a–z, A–Z, 0–9 and the common signs in the same lines,
 proportionally spaced, the figures all one width for columns. `hangul.txt` draws
 each jamo as lines on a 100 x 100 box, with a form for each place it can be in (beside a
 vertical vowel, above a horizontal one, in a mixed one, as a final, alone); `hangul_font`
@@ -59,6 +59,23 @@ The narrow white went from 0.098 to 0.076 (ㅔ ㅖ 0.18 to 0.06, a final ㅂ 0.1
 white but moved the proportions towards Nanum's (likeness 0.669), so the place forms do it
 instead. The evenness check is about where it was. Still to do: ㅋ as a final and the
 compounds of ㄹ, and a horizontal bar between two rows of pixels coming out as a grey band.
+
+## X Hangul Mono
+
+The same Hangul and Latin for a terminal and code: `hangul_font … --mono` makes X Hangul
+Mono, every Latin letter, figure and sign one cell of 500 and every syllable (and 「 」 、 。)
+two, 1000, the syllable's square as X Hangul's in the middle; marked fixed-pitch, no
+kerning. Latin letters wider than a cell are narrowed in their points, not their lines, so
+they keep their width; narrower ones sit in the middle. `latin-mono.txt` has its own forms
+of the ones a cell needs another way, read before latin.txt: i l I 1 told apart at a glance
+(arms and feet; r and f none, with one r read as I in "rm -rf"), 0 marked inside, never an O,
+m's stems near the cell's edges, @ and % drawn for a cell, and bigger dots for . , : ;.
+Its Latin lines are 15% heavier than X Hangul's (80 units at Regular, 120 at Bold; DejaVu
+Sans Mono's 90 and 142); the Hangul keeps its weight.
+
+At 13 px its Latin has about as little white filling in as DejaVu Sans Mono's (Regular
+0.016 against 0.013, Bold 0.012 against 0.013; @ the worst, 0.13). Its Latin and DejaVu
+Sans Mono's come out 0.889 alike by the measure below, as any two sans fonts' do.
 
 ## Its own work
 
