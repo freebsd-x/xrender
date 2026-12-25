@@ -89,3 +89,10 @@ if gtest_dep.found()
       dependencies        : [gtest_dep, xrender_dep]),
     suite : 'unit')
 endif
+
+# A test sheet for fonts, Korean and English (manifest OWN-FONTS.md): not installed, not built
+# by default.  ninja -C out font_sheet; out/font_sheet sheet.png --desktop
+executable('font_sheet', 'tools/font_sheet.cc',
+  dependencies     : [freetype_dep, harfbuzz_dep, fontconfig_dep, libpng_dep, dependency('iconv')],
+  build_by_default : false,
+)
