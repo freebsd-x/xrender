@@ -359,6 +359,11 @@ int main(int argc, char** argv) {
     // Figures and punctuation.
     y += 50;
     draw(page, regular, "0123456789  $ € £ ¥ ₩  % & @ #  ( ) [ ] { }  ? ! . , : ;  ' \" ‘ ’ “ ”  - – — …  ½ × ÷ ±  · • ※ 〈 〉 「 」", kMargin, y, 22);
+    // Pairs a font kerns, and Western Europe's letters.
+    y += 36;
+    draw(page, regular, "AVATAR  WAVE  Tokyo  Type  LT  F.  P,  r.  \"A\"  'Yes'  Ta Te To Ty  VA  Wo", kMargin, y, 22);
+    y += 34;
+    draw(page, regular, "déjà vu, Ça va, naïve, façade, Øresund, Straße, Ñandú, Ærø, señor, Zürich, São Paulo", kMargin, y, 22);
     y += 30;
     page.rect(kMargin, y, width - 2 * kMargin, 1, kRule);
 

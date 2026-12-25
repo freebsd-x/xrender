@@ -91,8 +91,14 @@ if gtest_dep.found()
 endif
 
 # A test sheet for fonts, Korean and English (manifest OWN-FONTS.md): not installed, not built
-# by default.  ninja -C out font_sheet; out/font_sheet sheet.png --desktop
+# by default.  ninja -C out sdk/xrender/font_sheet; out/sdk/xrender/font_sheet sheet.png --desktop
 executable('font_sheet', 'tools/font_sheet.cc',
   dependencies     : [freetype_dep, harfbuzz_dep, fontconfig_dep, libpng_dep, dependency('iconv')],
   build_by_default : false,
 )
+
+# X Hangul, our own Korean font (hangul/README.md): its builder, not built by
+# default, and the font not installed or used yet.  ninja -C out sdk/xrender/hangul_font
+executable('hangul_font', 'hangul/hangul_font.cc', build_by_default : false)
+# And how even its syllables are: hangul_check font.ttf [sheet.png] (hangul/README.md).
+executable('hangul_check', 'hangul/hangul_check.cc', dependencies : [freetype_dep, libpng_dep], build_by_default : false)

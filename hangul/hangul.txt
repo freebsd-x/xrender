@@ -1,0 +1,51 @@
+# X Hangul: the jamo, drawn here (manifest OWN-FONTS.md). One a line:
+#   jamo | where | how
+# `where`: * anywhere; v beside a vertical vowel (가); h above a horizontal vowel (고);
+# m above and beside a mixed one (과); t a final (각); a alone (ㄱ, as typing shows it).
+# A jamo with no line for its place uses its * line.
+# On a 100 x 100 box, y downwards; the box is the jamo's place in the syllable, and a line
+# keeps its width whatever the box's shape. In order:
+#   p x y x y …   a line through them        P x y x y …   the same, closed
+#   o x y rx ry   an oval's line             q cx cy x y   in a line: a curve to x y
+#   (the ends and corners are round)
+# A vowel's box is its own column (vertical), band (horizontal), or both (mixed: made of
+# two, ㅘ is ㅗ and ㅏ). Double and compound letters are two side by side (ㄲ, ㄳ).
+
+# ── Consonants ──
+ㄱ | * | p 0 0 100 0 100 100
+ㄱ | v | p 0 0 96 0 q 96 62 26 100
+ㄱ | h | p 0 0 100 0 100 72
+ㄴ | * | p 0 0 0 100 100 100
+ㄴ | v | p 0 0 0 100 96 100
+ㄴ | h | p 0 0 0 84 100 84
+ㄷ | * | p 100 0 0 0 0 100 100 100
+ㄹ | * | p 0 0 100 0 100 48 0 48 0 100 100 100
+ㅁ | * | P 0 0 100 0 100 100 0 100
+ㅂ | * | p 0 0 0 100 100 100 100 0 p 0 46 100 46
+ㅅ | * | p 50 0 0 100 p 50 0 100 100
+ㅅ | v | p 54 0 0 100 p 50 34 96 100
+ㅅ | h | p 50 0 0 86 p 50 0 100 86
+ㅇ | * | o 50 50 50 50
+ㅈ | * | p 0 0 100 0 p 50 0 0 100 p 50 34 100 100
+ㅊ | * | p 28 0 72 0 p 0 30 100 30 p 50 30 0 100 p 50 56 100 100
+ㅋ | * | p 0 0 100 0 100 100 p 0 48 100 48
+ㅋ | h | p 0 0 100 0 100 72 p 0 36 100 36
+ㅌ | * | p 100 0 0 0 0 100 100 100 p 0 50 100 50
+ㅍ | * | p 0 0 100 0 p 0 100 100 100 p 30 0 30 100 p 70 0 70 100
+ㅎ | * | p 30 0 70 0 p 0 24 100 24 o 50 70 34 30
+
+# ── Vowels ──
+ㅣ | * | p 50 0 50 100
+ㅏ | * | p 30 0 30 100 p 30 46 90 46
+ㅑ | * | p 30 0 30 100 p 30 32 90 32 p 30 62 90 62
+ㅓ | * | p 70 0 70 100 p 10 46 70 46
+ㅕ | * | p 70 0 70 100 p 10 32 70 32 p 10 62 70 62
+ㅐ | * | p 18 0 18 100 p 18 46 60 46 p 84 0 84 100
+ㅒ | * | p 18 0 18 100 p 18 32 60 32 p 18 62 60 62 p 84 0 84 100
+ㅔ | * | p 48 0 48 100 p 6 46 48 46 p 88 0 88 100
+ㅖ | * | p 48 0 48 100 p 6 32 48 32 p 6 62 48 62 p 88 0 88 100
+ㅡ | * | p 0 80 100 80
+ㅗ | * | p 50 18 50 80 p 0 80 100 80
+ㅛ | * | p 32 18 32 80 p 68 18 68 80 p 0 80 100 80
+ㅜ | * | p 0 30 100 30 p 50 30 50 100
+ㅠ | * | p 0 30 100 30 p 32 30 32 100 p 68 30 68 100
