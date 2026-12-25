@@ -82,9 +82,23 @@ Sans Mono's come out 0.889 alike by the measure below, as any two sans fonts' do
 `hangul_font … --round`: the same letters from the same two files, softer. Where a line
 turns a corner it bends instead, from 150 units before to 150 after (a sharper corner from
 nearer, so V, M and Z keep their points; never past 45% of a side), and its lines are 12%
-heavier. 5.0 MB at Regular, 5.5 at Bold. Against NanumGothic, every third syllable, by a
-measure like the one below but coarser (not to be compared with its numbers), it comes out
-0.542, X Hangul 0.548. Not yet compared with other round Korean fonts.
+heavier. 5.0 MB at Regular, 5.5 at Bold.
+
+Against two round Korean fonts by others, 2026-12-25, on the 2,357 syllables all have (by a
+coarser measure than the one below, so not to be compared with its numbers):
+
+| | median | most alike |
+|---|---|---|
+| X Hangul Round 400 and Jua | 0.668 | 0.921 (삿) |
+| X Hangul Round 700 and Jua | 0.684 | 0.951 (됴) |
+| X Hangul Round 400 and Nanum Square Round Regular | 0.608 | 0.975 (뜨) |
+| X Hangul Round 700 and Nanum Square Round Bold | 0.592 | 0.908 (또) |
+| Jua and Nanum Square Round: two designs by others | 0.693 | 0.905 (눕) |
+| NanumGothic and Nanum Square Round | 0.924 | 0.994 (귿) |
+| Nanum Square Round Regular and its Bold: one design | 0.960 | 0.991 |
+
+It is further from each than they are from each other; the most alike are plain syllables of
+straight lines. The fonts were only measured, after the letters were drawn.
 
 ## Its own work
 
