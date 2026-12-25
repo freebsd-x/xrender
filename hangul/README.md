@@ -13,9 +13,11 @@ weight (300, 400, 600, 700: the icons' four), with no outside tools:
     out/sdk/xrender/font_sheet /tmp/sheet.png --name "X Hangul" \
         --regular /usr/local/share/fonts/dejavu/DejaVuSans.ttf,/tmp/x-hangul-400.ttf
 
-Version 0.6 (2026-12-25; that day 0.1 without Latin, 0.2 without kerning, 0.3 and 0.4
-before and after the first evenness check, 0.5 three times the size): monoline, round ends, as the icons; every syllable from the
-rules alone, none corrected by hand yet. Not installed and not used by the desktop. It
+Version 0.7 (2026-12-25; that day 0.1 without Latin, 0.2 without kerning, 0.3 and 0.4
+before and after the first evenness check, 0.5 three times the size, 0.6 before the work on
+small text): monoline, round ends, as the icons; every syllable from the rules and the place
+forms, none corrected by hand yet. Installed with the desktop (`share/freebsdx/x-hangul`) and
+used for Korean text when it's chosen in Settings > Appearance. It
 has a space and the ideographic space, the signs of ASCII and a few more (€ £ ¥ ₩ ° ± × ÷ ½
 … · • – — ‘ ’ “ ” ‹ › « »), the punctuation of Korean text (※ 〈 〉 「 」 、 。), and Western
 Europe's letters (À to ÿ, built from a letter and a mark; ß Æ æ Ø ø). The kerning is a list of
@@ -36,6 +38,28 @@ The name is a working one; on 2026-12-25 no font of that name was found (there a
 fonts called "Hangul" and "Hangeul"). Under the SIL Open Font License 1.1, as the name table
 says.
 
+## Small text
+
+Most of the desktop's text is 11 to 15 px, drawn from each glyph made once at 48 px into a
+distance field and shrunk (`font_atlas.cc`, `ui_text.frag`): no hinting, so what counts is
+how much white a syllable has room for. Measured on all 11,172 at 13 px, the white between
+lines narrower than a pixel (it fills in), against the ink: 0.098 in 0.6, NanumGothic 0.053.
+Where it was: syllables a tenth smaller than Nanum's with wider gaps between them, and a few
+letters in the short places (a final, over a horizontal or a mixed vowel). In 0.7:
+
+- the syllable's square 900 by 940 in an advance of 940 (was 860 by 890 in 920): as big as
+  Korean text beside Latin looks the same size;
+- ㄹ in the short places with its middle aslant, so each of its two spaces opens wide where it
+  opens; ㅌ's middle bar short there, and a final ㅌ 10% taller (the vowel above moved up
+  whole); a final ㅂ's bar higher; ㅔ and ㅖ's two stems further apart;
+- the signs of Korean text (※ 「 」 、 。) a syllable wide whatever latin.txt draws them on.
+
+The narrow white went from 0.098 to 0.076 (ㅔ ㅖ 0.18 to 0.06, a final ㅂ 0.15 to 0.04, a final
+ㅌ 0.18 to 0.09, ㄹ 0.19 to 0.12). Making every crowded final taller did a little more for the
+white but moved the proportions towards Nanum's (likeness 0.669), so the place forms do it
+instead. The evenness check is about where it was. Still to do: ㅋ as a final and the
+compounds of ㄹ, and a horizontal bar between two rows of pixels coming out as a grey band.
+
 ## Its own work
 
 Every form here was written as lines and arcs on a 100-unit grid in `hangul.txt` and
@@ -46,13 +70,17 @@ character cut to its box, scaled to 48 by 48, blurred, correlated; 1 is the same
 
 | | median | most alike |
 |---|---|---|
-| X Hangul 400 and NanumGothic, the 11,172 syllables | 0.631 | 0.961 (뾰) |
+| X Hangul 0.7, 400, and NanumGothic, the 11,172 syllables | 0.642 | 0.965 |
+| X Hangul 0.7, 400, and Noto Sans KR | 0.650 | 0.976 (백) |
+| X Hangul 0.6 and NanumGothic / Noto Sans KR | 0.631 / 0.639 | 0.961 / 0.979 |
+| Noto Sans KR and NanumGothic: two designs by others | 0.898 | 0.989 |
 | NanumGothic Regular and its Bold: one design, two weights | 0.916 | 0.984 |
 | X Hangul 400 and DejaVu Sans, Latin | 0.882 | 0.993 (T) |
 | NanumGothic and DejaVu Sans, Latin: two designs | 0.930 | 0.992 |
 
-The Hangul is far from Nanum (the one Korean font here), much further than Nanum's own two
-weights from each other; a few plain syllables of straight lines come out close in any two
+The Hangul is far from both, much further than they are from each other, or Nanum's own two
+weights; each change of 0.7 was measured against Nanum as it was made, and one that moved it
+closer was left out (above); a few plain syllables of straight lines come out close in any two
 gothics. Latin letters are close in any two sans fonts at this measure, so for them the
 evidence is how they were made, above.
 

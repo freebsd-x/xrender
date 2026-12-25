@@ -180,9 +180,14 @@ const Letter* letter(const std::string& jamo, char where) {
 struct Pt { double x, y; bool on; };
 using Contour = std::vector<Pt>;
 
-constexpr int kEm = 1000, kAdvance = 920;
+constexpr int kEm = 1000;
+// A syllable's advance.
+int g_advance = 940;
 // The syllable's square in the em, y up: its middle on the Latin capitals' (DejaVu's 729 / 2).
-constexpr double kLeft = 30, kRight = 890, kTop = 810, kBottom = -80;
+// As big as leaves 20 units each side: small text (11-13 px) has room inside a syllable
+// for its gaps, and the space between syllables is no more than a letter's.
+double g_left = 20, g_right = 920;
+constexpr double kTop = 835, kBottom = -105;
 double g_half = 36;   // half a line's width (--weight)
 double g_length = 0;  // the lines drawn since it was zeroed: their length in the em (for the ink)
 
@@ -272,8 +277,8 @@ void drawWith(const Letter& l, At at, double sx, double sy, std::vector<Contour>
 
 // A jamo's steps in its box (the box shrunk by half a line, so the lines stay in it).
 void draw(const Letter& l, Box box, std::vector<Contour>& out) {
-    const double w = (kRight - kLeft) / 100, hgt = (kTop - kBottom) / 100;
-    const double x0 = kLeft + box.x0 * w + g_half, x1 = kLeft + box.x1 * w - g_half;
+    const double w = (g_right - g_left) / 100, hgt = (kTop - kBottom) / 100;
+    const double x0 = g_left + box.x0 * w + g_half, x1 = g_left + box.x1 * w - g_half;
     const double y0 = kTop - box.y0 * hgt - g_half, y1 = kTop - box.y1 * hgt + g_half;
     const auto at = [&](double u, double v) { return Pt{x0 + (x1 - x0) * u / 100, y0 + (y1 - y0) * v / 100, true}; };
     drawWith(l, at, std::abs(x1 - x0) / 100, std::abs(y1 - y0) / 100, out);
@@ -283,9 +288,21 @@ void draw(const Letter& l, Box box, std::vector<Contour>& out) {
 // Each side gets kSide more than latin.txt draws (its sides there are where the lines' middles
 // may go; the round lines need more room than that).
 constexpr double kLatin = 7, kSide = 5;
+// A sign of Korean text (latin.txt's section of them: ※ 「 」 、 。) is a syllable wide, whatever
+// width it's drawn on.
+bool syllableWide(const Latin& l) { return l.width >= 120; }
+// Its advance: as wide as latin.txt draws it and its sides; a sign of Korean text a syllable's.
+int latinAdvance(const Latin& l) {
+    if (syllableWide(l)) return g_advance;
+    return static_cast<int>(std::lround((l.width + 2 * kSide) * kLatin));
+}
+// Drawn in its advance: what's wider than the room there narrowed (its points, not its lines:
+// they keep their width), what's narrower in the middle.
 std::vector<Contour> latinGlyph(const Latin& l) {
     std::vector<Contour> out;
-    drawWith(l.how, [](double u, double v) { return Pt{(u + kSide) * kLatin, (100 - v) * kLatin, true}; }, kLatin, kLatin, out);
+    const double room = latinAdvance(l) / kLatin - 2 * kSide;
+    const double sx = l.width > room ? room / l.width : 1, dx = l.width < room ? (room - l.width) / 2 : 0;
+    drawWith(l.how, [&](double u, double v) { return Pt{(u * sx + dx + kSide) * kLatin, (100 - v) * kLatin, true}; }, kLatin * sx, kLatin, out);
     return out;
 }
 
@@ -339,24 +356,31 @@ std::vector<Contour> syllable(int l, int v, int t) {
     // over one, ㄴ and ㅅ sat low (늘 닡; hangul_check).
     const std::string ft = kFinal[t];
     const double heavy = ft == "ㄹ" || ft == "ㅌ" || (kTwo.count(ft) && kTwo.at(ft).first == "ㄹ") ? 3 : 0;
+    // A final ㅌ starts higher, the rest above it shorter by as much: its three bars are whole on
+    // the left, and in a final's usual height their gaps came to under half a pixel at 13 px
+    // and filled in (small text). ㄹ and ㅂ have short forms instead (hangul.txt): the finals'
+    // proportions are kept.
+    const double tall = ft == "ㅌ" ? 10 : 0;
     const double split = wide ? 47 : 58, edge = wide ? 88 : 94;
     if (k == Kind::Vertical) {
-        consonant(kInitial[l], 'v', fin ? Box{6, 6, split - 2, 50} : Box{6, 12, split - 2, 88}, out);
-        vowel(vw, fin ? Box{split + 2, 2, edge, 60} : Box{split + 2, 2, edge, 98}, out);
-        if (fin) consonant(kFinal[t], 't', {14, 64, 84, 96 - heavy}, out);
+        consonant(kInitial[l], 'v', fin ? Box{6, 6, split - 2, 50 - tall} : Box{6, 12, split - 2, 88}, out);
+        vowel(vw, fin ? Box{split + 2, 2, edge, 60 - tall} : Box{split + 2, 2, edge, 98}, out);
+        if (fin) consonant(kFinal[t], 't', {14, 64 - tall, 84, 96 - heavy}, out);
     } else if (k == Kind::Horizontal) {
         // Without a final the initial takes more of the square and the vowel sits lower: they
         // came out a fifth shorter than the rest (그 브 프; hangul_check).
-        consonant(kInitial[l], 'h', fin ? Box{18, 2, 82, 34} : Box{12, 2, 88, 56}, out);
-        vowel(vw, fin ? Box{4, 34, 96, 62} : Box{4, 54, 96, 98}, out);
-        if (fin) consonant(kFinal[t], 't', {16, 66, 84, 96 - heavy}, out);
+        // (Over a tall final the vowel's band moves up nearly whole: shrunk from below, ㅡ sat on
+        // the final, 끝.)
+        consonant(kInitial[l], 'h', fin ? Box{18, 2, 82, 34 - tall * 0.7} : Box{12, 2, 88, 56}, out);
+        vowel(vw, fin ? Box{4, 34 - tall * 0.7, 96, 62 - tall} : Box{4, 54, 96, 98}, out);
+        if (fin) consonant(kFinal[t], 't', {16, 66 - tall, 84, 96 - heavy}, out);
     } else {
         const auto& parts = kTwo.at(vw);
         const double stem = wide ? 62 : 68;
-        consonant(kInitial[l], 'm', fin ? Box{8, 4, stem - 12, 32} : Box{8, 6, stem - 10, 44}, out);
-        vowel(parts.first, fin ? Box{4, 32, stem - 2, 62} : Box{4, 44, stem, 90}, out);
-        vowel(parts.second, fin ? Box{stem, 2, edge + 2, 64} : Box{stem + 2, 2, edge + 2, 98}, out);
-        if (fin) consonant(kFinal[t], 't', {14, 68, 84, 96 - heavy}, out);
+        consonant(kInitial[l], 'm', fin ? Box{8, 4, stem - 12, 32 - tall / 2} : Box{8, 6, stem - 10, 44}, out);
+        vowel(parts.first, fin ? Box{4, 32 - tall / 2, stem - 2, 62 - tall} : Box{4, 44, stem, 90}, out);
+        vowel(parts.second, fin ? Box{stem, 2, edge + 2, 64 - tall} : Box{stem + 2, 2, edge + 2, 98}, out);
+        if (fin) consonant(kFinal[t], 't', {14, 68 - tall, 84, 96 - heavy}, out);
     }
     return out;
 }
@@ -400,7 +424,7 @@ uint32_t checksum(const std::string& s) {
     return sum;
 }
 
-struct Glyph { std::vector<Contour> contours; int advance = kAdvance; };
+struct Glyph { std::vector<Contour> contours; int advance = g_advance; };
 
 std::string utf16be(const std::string& ascii) {
     std::string o;
@@ -481,7 +505,7 @@ bool write(const char* path, const std::vector<Glyph>& glyphs, const std::vector
 
     Bytes hhea;
     hhea.u32(0x00010000); hhea.u16(880); hhea.u16(-120); hhea.u16(90);
-    hhea.u16(kAdvance); hhea.u16(xmin_all); hhea.u16(kAdvance - xmax_all); hhea.u16(xmax_all);
+    hhea.u16(g_advance); hhea.u16(xmin_all); hhea.u16(g_advance - xmax_all); hhea.u16(xmax_all);
     hhea.u16(1); hhea.u16(0); hhea.u16(0);
     for (int i = 0; i < 4; ++i) hhea.u16(0);
     hhea.u16(0); hhea.u16(n);
@@ -492,7 +516,7 @@ bool write(const char* path, const std::vector<Glyph>& glyphs, const std::vector
     for (int i = 0; i < 8; ++i) maxp.u16(0);
 
     Bytes os2;
-    os2.u16(4); os2.u16(kAdvance); os2.u16(weight); os2.u16(5); os2.u16(0);   // version, avg width, weight, width, fsType: installable
+    os2.u16(4); os2.u16(g_advance); os2.u16(weight); os2.u16(5); os2.u16(0);   // version, avg width, weight, width, fsType: installable
     for (const int v : {650, 600, 0, 75, 650, 600, 0, 350, 50, 300}) os2.u16(v);   // sub/superscript, strikeout
     os2.u16(0x0800);                                            // Korean, sans
     os2.u8(2); os2.u8(11); os2.u8(weight >= 700 ? 8 : weight >= 600 ? 7 : weight <= 300 ? 4 : 5);
@@ -532,10 +556,12 @@ bool write(const char* path, const std::vector<Glyph>& glyphs, const std::vector
     cmap.u16(0); cmap.u16(1); cmap.u16(3); cmap.u16(1); cmap.u32(12);
     cmap.s += sub.s;
 
-    // name: Windows English only.
+    // name: Windows English only; the PostScript name the family's without its spaces.
+    std::string postscript;
+    for (const char c : family) if (c != ' ') postscript += c;
     const std::vector<std::pair<int, std::string>> names = {
-        {0, "Copyright 2026 the FreeBSD-X authors"}, {1, family}, {2, style}, {3, family + " " + style + " 0.6"},
-        {4, family + " " + style}, {5, "Version 0.6"}, {6, "XHangul-" + style},
+        {0, "Copyright 2026 the FreeBSD-X authors"}, {1, family}, {2, style}, {3, family + " " + style + " 0.7"},
+        {4, family + " " + style}, {5, "Version 0.7"}, {6, postscript + "-" + style},
         {13, "This Font Software is licensed under the SIL Open Font License, Version 1.1."}, {14, "https://openfontlicense.org"}};
     Bytes name, strs;
     name.u16(0); name.u16(static_cast<int>(names.size())); name.u16(6 + 12 * static_cast<int>(names.size()));
@@ -617,8 +643,8 @@ int main(int argc, char** argv) {
     const auto add = [&](uint32_t code, Glyph g) { codes.push_back({code, static_cast<int>(glyphs.size())}); glyphs.push_back(std::move(g)); };
     glyphs.push_back({});                                               // .notdef
     add(0x20, {{}, 300});                                               // a space: as wide as Korean text's
-    for (const Latin& l : g_latin) add(l.code, {latinGlyph(l), static_cast<int>(std::lround((l.width + 2 * kSide) * kLatin))});
-    add(0x3000, {{}, kAdvance});                                        // the ideographic space, a syllable's
+    for (const Latin& l : g_latin) add(l.code, {latinGlyph(l), latinAdvance(l)});
+    add(0x3000, {{}, g_advance});                                        // the ideographic space, a syllable's
     for (uint32_t c = 0x3131; c <= 0x3163; ++c) add(c, {alone(c)});
     // A syllable's lines thinner the more of them there are, thicker the fewer, so that each
     // is about as dark as the rest (뼬 was dark, 그 light; hangul_check): their length against

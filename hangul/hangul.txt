@@ -20,8 +20,16 @@
 ㄴ | h | p 0 0 0 84 100 84
 ㄷ | * | p 100 0 0 0 0 100 100 100
 ㄹ | * | p 0 0 100 0 100 48 0 48 0 100 100 100
+# In the short places (a final, over a horizontal or a mixed vowel) ㄹ's middle runs aslant, so
+# each of its two spaces opens wide where it opens (the top one left, the bottom one right):
+# three level bars there left gaps under a pixel at 13 px (small text).
+ㄹ | t | p 0 0 100 0 100 26 0 74 0 100 100 100
+ㄹ | h | p 0 0 100 0 100 26 0 74 0 100 100 100
+ㄹ | m | p 0 0 100 0 100 26 0 74 0 100 100 100
 ㅁ | * | P 0 0 100 0 100 100 0 100
 ㅂ | * | p 0 0 0 100 100 100 100 0 p 0 46 100 46
+# A final: its bar higher, so the closed space under it is big enough to stay open in small text.
+ㅂ | t | p 0 0 0 100 100 100 100 0 p 0 36 100 36
 ㅅ | * | p 50 0 0 100 p 50 0 100 100
 ㅅ | v | p 54 0 0 100 p 50 34 96 100
 ㅅ | h | p 50 0 0 86 p 50 0 100 86
@@ -31,6 +39,10 @@
 ㅋ | * | p 0 0 100 0 100 100 p 0 48 100 48
 ㅋ | h | p 0 0 100 0 100 72 p 0 36 100 36
 ㅌ | * | p 100 0 0 0 0 100 100 100 p 0 50 100 50
+# In the short places its middle bar stops short: what's right of it is one open space.
+ㅌ | t | p 100 0 0 0 0 100 100 100 p 0 50 66 50
+ㅌ | h | p 100 0 0 0 0 100 100 100 p 0 50 66 50
+ㅌ | m | p 100 0 0 0 0 100 100 100 p 0 50 66 50
 ㅍ | * | p 0 0 100 0 p 0 100 100 100 p 30 0 30 100 p 70 0 70 100
 ㅎ | * | p 30 0 70 0 p 0 24 100 24 o 50 70 34 30
 
@@ -42,8 +54,8 @@
 ㅕ | * | p 70 0 70 100 p 10 32 70 32 p 10 62 70 62
 ㅐ | * | p 18 0 18 100 p 18 46 60 46 p 84 0 84 100
 ㅒ | * | p 18 0 18 100 p 18 32 60 32 p 18 62 60 62 p 84 0 84 100
-ㅔ | * | p 48 0 48 100 p 6 46 48 46 p 88 0 88 100
-ㅖ | * | p 48 0 48 100 p 6 32 48 32 p 6 62 48 62 p 88 0 88 100
+ㅔ | * | p 38 0 38 100 p 4 46 38 46 p 90 0 90 100
+ㅖ | * | p 38 0 38 100 p 4 32 38 32 p 4 62 38 62 p 90 0 90 100
 ㅡ | * | p 0 80 100 80
 ㅗ | * | p 50 18 50 80 p 0 80 100 80
 ㅛ | * | p 32 18 32 80 p 68 18 68 80 p 0 80 100 80
