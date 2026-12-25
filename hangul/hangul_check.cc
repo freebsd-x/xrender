@@ -123,7 +123,7 @@ int main(int argc, char** argv) {
             for (unsigned k = 0; k < b.width; ++k) {
                 const int a = b.buffer[r * static_cast<unsigned>(b.pitch) + k];
                 if (a == 0) continue;
-                const double x = face->glyph->bitmap_left + k + 0.5, y = ascent - face->glyph->bitmap_top + r + 0.5;
+                const double x = face->glyph->bitmap_left + static_cast<int>(k) + 0.5, y = ascent - face->glyph->bitmap_top + r + 0.5;
                 sum += a; sx += a * x; sy += a * y;
                 if (a > 64) { x0 = std::min(x0, static_cast<int>(x)); x1 = std::max(x1, static_cast<int>(x)); y0 = std::min(y0, static_cast<int>(y)); y1 = std::max(y1, static_cast<int>(y)); }
             }
