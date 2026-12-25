@@ -90,6 +90,8 @@ struct FaceKeyHash {
 
 std::unordered_map<FaceKey, std::unique_ptr<FontFace>, FaceKeyHash> g_face_cache;
 std::unordered_map<FaceKey, FontFace*, FaceKeyHash> g_face_substitutes;
+// The standard faces beside X Hangul when it's the desktop's text (getFace, standardFace).
+std::unordered_map<FaceKey, std::unique_ptr<FontFace>, FaceKeyHash> g_standard_faces;
 std::unique_ptr<FontFace> g_emoji_face;
 bool g_emoji_tried = false;   // (none installed: not looked for again at every glyph)
 std::unique_ptr<FontFace> g_last_resort_face;
@@ -325,6 +327,7 @@ void FontManager::addFontRoot(const std::string& dir, int fd) noexcept {
 
 void FontManager::cleanup() noexcept {
     std::lock_guard lk(g_mutex);
+    g_standard_faces.clear();
     g_face_cache.clear();
     g_emoji_face.reset();
     g_emoji_tried = false;
@@ -362,6 +365,18 @@ FontFace* FontManager::getFace(const std::string& family,
         std::cerr << "[xrender] FontManager: no font for family='"
                   << family << "'\n";
         return nullptr;
+    }
+    // X Hangul for Korean and English (Settings > Appearance): the desktop's own text, the
+    // default family, in it; the standard face kept beside it for what it hasn't (Greek,
+    // Cyrillic, signs: TextShaper), opened now, while it still can be (before the sandbox).
+    // Upright only: X Hangul has no italic, and italic text keeps the standard italic.
+    if ((family.empty() || family == "sans-serif" || family == "sans") && style == FontStyle::Normal && textInXHangul()) {
+        if (std::string x = xHangulFileFor(weight); !x.empty()) {
+            auto standard = loadFace(path, weight, style);
+            std::lock_guard lk(g_mutex);
+            if (standard) g_standard_faces.emplace(key, std::move(standard));
+            path = std::move(x);
+        }
     }
 
     auto face = loadFace(path, weight, style);
@@ -614,6 +629,13 @@ bool FontManager::isBold(uint32_t face_id) noexcept {
 
 // boldOf, remembered: it reads font files by path, which the sandbox shuts out, and the
 // fallbacks' bolds are found before it (XApplication); their italics may be wanted after.
+// The desktop's font as chosen (shared/desktop_font.h), read once.
+static shared::desktopfont::Font chosenFont() noexcept {
+    static const shared::desktopfont::Font f = [] {
+        try { return shared::desktopfont::read(); } catch (...) { return shared::desktopfont::Font::Standard; }
+    }();
+    return f;
+}
 static const std::string& xHangulPath() noexcept;
 static std::string boldPathOf(const std::string& regular) noexcept {
     // (X Hangul isn't fontconfig's: its bold is the file beside it)
@@ -732,7 +754,7 @@ static bool fileHas(const std::string& path, FcChar32 c) noexcept {
 static const std::string& xHangulPath() noexcept {
     static const std::string path = []() -> std::string {
         try {
-            if (shared::desktopfont::read() != shared::desktopfont::Font::XHangul) return {};
+            if (chosenFont() == shared::desktopfont::Font::Standard) return {};
             std::vector<std::string> dirs;
             if (const char* own = std::getenv("FBX_XHANGUL_DIR"); own && *own) dirs.emplace_back(own);
             else {
@@ -753,7 +775,9 @@ static const std::string& xHangulPath() noexcept {
             for (const std::string& d : dirs) {
                 const std::string p = d + "/XHangul-Regular.ttf";
                 if (::access(p.c_str(), R_OK) == 0 && fileHas(p, 0xAC00)) {
-                    std::cout << "[xrender] FontManager: Korean text in X Hangul (" << p << ").\n";
+                    std::cout << "[xrender] FontManager: "
+                              << (chosenFont() == shared::desktopfont::Font::XHangulAll ? "Korean and English" : "Korean")
+                              << " text in X Hangul (" << p << ").\n";
                     return p;
                 }
             }
@@ -764,6 +788,29 @@ static const std::string& xHangulPath() noexcept {
         return {};
     }();
     return path;
+}
+
+bool FontManager::textInXHangul() noexcept {
+    return chosenFont() == shared::desktopfont::Font::XHangulAll && !xHangulPath().empty();
+}
+
+// X Hangul's file for a weight: its Light, Regular or Bold (SemiBold and up: the Bold, as
+// the Korean faces have it); the Regular if that one's missing.
+std::string FontManager::xHangulFileFor(FontWeight weight) noexcept {
+    const std::string& regular = xHangulPath();
+    if (regular.empty()) return {};
+    const char* name = weight <= FontWeight::Light ? "Light" : weight >= FontWeight::SemiBold ? "Bold" : "Regular";
+    const std::string p = regular.substr(0, regular.size() - std::string("Regular.ttf").size()) + name + ".ttf";
+    return ::access(p.c_str(), R_OK) == 0 ? p : regular;
+}
+
+FontFace* FontManager::standardFace(FontWeight weight, bool italic) noexcept {
+    std::lock_guard lk(g_mutex);
+    for (const auto& [key, f] : g_standard_faces)
+        if (key.weight == weight && (key.style == FontStyle::Italic) == italic && f) return f.get();
+    for (const auto& [key, f] : g_standard_faces)   // (another weight: better than none)
+        if ((key.style == FontStyle::Italic) == italic && f) return f.get();
+    return nullptr;
 }
 
 // The Korean sans: X Hangul if chosen (above), else the system's (fontconfig's pick for "ko"), else the desktop's own
@@ -892,6 +939,8 @@ FontFace* FontManager::faceForId(uint32_t face_id, FontFace* primary) noexcept {
         for (FontFace* b : {g_hangul_bold.get(), g_cjk_bold.get()})
             if (b && b->face_id_ == face_id) return b;
         for (const auto& [key, f] : g_slanted)
+            if (f && f->face_id_ == face_id) return f.get();
+        for (const auto& [key, f] : g_standard_faces)
             if (f && f->face_id_ == face_id) return f.get();
     }
     if (FontFace* l = getLastResortFace(); l && l->face_id_ == face_id) return l;

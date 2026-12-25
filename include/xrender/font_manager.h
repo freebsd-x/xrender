@@ -116,6 +116,13 @@ public:
     // neither the UI font (Noto Sans) nor the emoji/symbols face covers.
     // Returns nullptr if no such font is installed.
     [[nodiscard]] static FontFace* getLastResortFace() noexcept;
+    // X Hangul for Korean and English chosen (Settings > Appearance) and found: the default
+    // family's text is in it (getFace).
+    [[nodiscard]] static bool textInXHangul() noexcept;
+    // Its file for a weight, or empty.
+    [[nodiscard]] static std::string xHangulFileFor(FontWeight weight) noexcept;
+    // Then, the standard face of that weight, kept for what X Hangul hasn't; else nullptr.
+    [[nodiscard]] static FontFace* standardFace(FontWeight weight, bool italic) noexcept;
 
     // Korean, Japanese and Chinese text the page's or UI's font lacks: the sans-serif
     // fontconfig gives for Korean (then Japanese, Chinese), or nullptr.

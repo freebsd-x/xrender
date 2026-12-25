@@ -326,6 +326,9 @@ TextShaper::shapePlain(const std::string& utf8_text,
     if (missing) {
         const bool bold = FontManager::isBold(primary_face_id);
         const bool italic = FontManager::isItalic(primary_face_id);
+        // The desktop's text in X Hangul: what it hasn't from the standard face first.
+        if (FontFace* standard = FontManager::standardFace(FontManager::weightOf(primary_face_id), italic))
+            fillMissing(utf8_text, standard->hb_font_, standard->face_id_, result);
         // Korean text: its own font first (Nanum), then the pan-CJK one for the rest.
         if (korean_first < 0 ? FontManager::hasHangul(utf8_text) : korean_first > 0)
             if (FontFace* ko = FontManager::getHangulFace(bold, italic))

@@ -97,13 +97,14 @@ executable('font_sheet', 'tools/font_sheet.cc',
   build_by_default : false,
 )
 
-# X Hangul, our own Korean font (hangul/README.md), made here from its sources by its builder:
-# the Regular and the Bold, the weights Korean text is drawn in. Used for Korean text when
-# the person chooses it (Settings > Appearance); installed in share/freebsdx/x-hangul, its
-# own folder (font_manager.cc says why). Made again only when the sources or the builder change.
+# X Hangul, our own Korean font with its own Latin (hangul/README.md), made here from its sources
+# by its builder: the Light (the desktop's numerals: Clock, Weather, Calculator), the Regular and
+# the Bold. Used when the person chooses it (Settings > Appearance), for Korean text or for all
+# the desktop's text; installed in share/freebsdx/x-hangul, its own folder (font_manager.cc says
+# why). Made again only when the sources or the builder change.
 hangul_font = executable('hangul_font', 'hangul/hangul_font.cc', native : true, build_by_default : false)
 x_hangul = []
-foreach w : [['Regular', '400'], ['Bold', '700']]
+foreach w : [['Light', '300'], ['Regular', '400'], ['Bold', '700']]
   x_hangul += custom_target('XHangul-' + w[0],
     input            : ['hangul/hangul.txt', 'hangul/latin.txt'],
     output           : 'XHangul-' + w[0] + '.ttf',
@@ -118,7 +119,7 @@ if gtest_dep.found()
   x_hangul_choice_test = executable('xrender_x_hangul_choice_test', 'tests/unit/x_hangul_choice_test.cc',
     include_directories : xrender_inc,
     dependencies        : [gtest_dep, xrender_dep])
-  foreach c : ['found', 'missing', 'none']
+  foreach c : ['found', 'missing', 'none', 'all']
     test('xrender x hangul ' + c, x_hangul_choice_test,
       env     : {'FBX_FONT_DIR' : meson.current_source_dir() / 'fonts', 'FBX_TEST_CHOICE' : c,
                  'FBX_XHANGUL_DIR' : meson.current_build_dir()},
