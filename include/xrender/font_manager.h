@@ -119,6 +119,11 @@ public:
     // X Hangul for Korean and English chosen (Settings > Appearance) and found: the default
     // family's text is in it (getFace).
     [[nodiscard]] static bool textInXHangul() noexcept;
+    // X Hangul Mono's family name for getFace and DrawText: a letter 500 of its em, a syllable
+    // 1000; italic is it slanted. Not installed: the standard monospace, said once.
+    static constexpr const char* kXHangulMono = "X Hangul Mono";
+    // Its files are here: whether to offer it. Looked for once (before the sandbox, then).
+    [[nodiscard]] static bool hasXHangulMono() noexcept;
     // Its file for a weight, or empty.
     [[nodiscard]] static std::string xHangulFileFor(FontWeight weight) noexcept;
     // Then, the standard face of that weight, kept for what X Hangul hasn't; else nullptr.

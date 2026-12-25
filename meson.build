@@ -113,6 +113,18 @@ foreach w : [['Light', '300'], ['Regular', '400'], ['Bold', '700']]
     install          : true,
     install_dir      : get_option('datadir') / 'freebsdx' / 'x-hangul')
 endforeach
+# X Hangul Mono, for a terminal and code: asked for by name (FontManager::kXHangulMono), in the
+# same folder. +9 MB.
+foreach w : [['Regular', '400'], ['Bold', '700']]
+  x_hangul += custom_target('XHangulMono-' + w[0],
+    # (latin-mono.txt: read by the builder itself, beside latin.txt)
+    input            : ['hangul/hangul.txt', 'hangul/latin.txt', 'hangul/latin-mono.txt'],
+    output           : 'XHangulMono-' + w[0] + '.ttf',
+    command          : [hangul_font, '@INPUT0@', '@OUTPUT@', '--weight=' + w[1], '--latin=@INPUT1@', '--mono'],
+    build_by_default : true,
+    install          : true,
+    install_dir      : get_option('datadir') / 'freebsdx' / 'x-hangul')
+endforeach
 install_data('hangul/OFL.txt', install_dir : get_option('datadir') / 'freebsdx' / 'x-hangul')
 if gtest_dep.found()
   # The desktop's font as chosen (Settings > Appearance): X Hangul, found; not found; not chosen.

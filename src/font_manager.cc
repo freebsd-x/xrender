@@ -351,6 +351,8 @@ void FontManager::cleanup() noexcept {
     FcFini();
 }
 
+static std::string xHangulMonoFile(FontWeight weight) noexcept;   // (below, with X Hangul's)
+
 FontFace* FontManager::getFace(const std::string& family,
                                 FontWeight         weight,
                                 FontStyle          style) noexcept {
@@ -364,7 +366,22 @@ FontFace* FontManager::getFace(const std::string& family,
         if (substitute != g_face_substitutes.end()) return substitute->second;
     }
 
-    std::string path = resolveViaFontconfig(family, weight, style);
+    // X Hangul Mono, by name: its own file, slanted for italic (loadFace: it has none, and the
+    // standard italic's letters are wider than its cell); not there, the standard monospace's,
+    // said once, not for each text.
+    std::string path;
+    if (family == kXHangulMono) {
+        path = xHangulMonoFile(weight);
+        if (path.empty()) {
+            static std::once_flag said;
+            std::call_once(said, [] {
+                std::cerr << "[xrender] FontManager: X Hangul Mono was asked for, but its files aren't here:"
+                             " the standard monospace font.\n";
+            });
+            return getFace("monospace", weight, style);
+        }
+    }
+    if (path.empty()) path = resolveViaFontconfig(family, weight, style);
     if (path.empty()) {
         std::cerr << "[xrender] FontManager: no font for family='"
                   << family << "'\n";
@@ -754,6 +771,29 @@ static bool fileHas(const std::string& path, FcChar32 c) noexcept {
     return has;
 }
 
+// Where X Hangul's files may be: FBX_XHANGUL_DIR alone if set (the tests); else beside the
+// program's share, a build folder's, and the installed place.
+static std::vector<std::string> xHangulDirs() {
+    std::vector<std::string> dirs;
+    if (const char* own = std::getenv("FBX_XHANGUL_DIR"); own && *own) dirs.emplace_back(own);
+    else {
+        if (const std::string exe = programDirectory(); !exe.empty()) {
+            dirs.push_back(exe + "/../share/freebsdx/x-hangul");
+            // The build folder's (sdk/xrender's, where hangul_font makes them), only when
+            // the program runs from one: meson-private beside its top. Installed, never: a
+            // folder above a program may be anyone's.
+            std::string up = exe;
+            for (int i = 0; i < 4; ++i, up += "/..")
+                if (::access((up + "/meson-private").c_str(), F_OK) == 0) {
+                    dirs.push_back(up + "/sdk/xrender");
+                    break;
+                }
+        }
+        dirs.emplace_back("/usr/local/share/freebsdx/x-hangul");
+    }
+    return dirs;
+}
+
 // X Hangul, our own Korean font (sdk/xrender/hangul), when the person chose it (Settings >
 // Appearance; shared/desktop_font.h): its Regular, or empty. Read once, at the first face (the
 // apps' preload, before their sandbox). Looked for in share/freebsdx/x-hangul (its own folder:
@@ -765,23 +805,7 @@ static const std::string& xHangulPath() noexcept {
     static const std::string path = []() -> std::string {
         try {
             if (chosenFont() == shared::desktopfont::Font::Standard) return {};
-            std::vector<std::string> dirs;
-            if (const char* own = std::getenv("FBX_XHANGUL_DIR"); own && *own) dirs.emplace_back(own);
-            else {
-                if (const std::string exe = programDirectory(); !exe.empty()) {
-                    dirs.push_back(exe + "/../share/freebsdx/x-hangul");
-                    // The build folder's (sdk/xrender's, where hangul_font makes them), only when
-                    // the program runs from one: meson-private beside its top. Installed, never: a
-                    // folder above a program may be anyone's.
-                    std::string up = exe;
-                    for (int i = 0; i < 4; ++i, up += "/..")
-                        if (::access((up + "/meson-private").c_str(), F_OK) == 0) {
-                            dirs.push_back(up + "/sdk/xrender");
-                            break;
-                        }
-                }
-                dirs.emplace_back("/usr/local/share/freebsdx/x-hangul");
-            }
+            const std::vector<std::string> dirs = xHangulDirs();
             for (const std::string& d : dirs) {
                 const std::string p = d + "/XHangul-Regular.ttf";
                 if (::access(p.c_str(), R_OK) == 0 && fileHas(p, 0xAC00)) {
@@ -799,6 +823,27 @@ static const std::string& xHangulPath() noexcept {
     }();
     return path;
 }
+
+// X Hangul Mono (hangul/README.md), a family an app asks for by name (Terminal): its file for a
+// weight, the Bold from SemiBold up, wherever X Hangul's files are; whatever the desktop's font
+// is. Empty if it isn't there.
+static std::string xHangulMonoFile(FontWeight weight) noexcept {
+    try {
+        static const std::string dir = []() -> std::string {
+            for (const std::string& d : xHangulDirs())
+                if (::access((d + "/XHangulMono-Regular.ttf").c_str(), R_OK) == 0) return d;
+            return {};
+        }();
+        if (dir.empty()) return {};
+        const std::string bold = dir + "/XHangulMono-Bold.ttf";
+        if (weight >= FontWeight::SemiBold && ::access(bold.c_str(), R_OK) == 0) return bold;
+        return dir + "/XHangulMono-Regular.ttf";
+    } catch (...) {
+        return {};
+    }
+}
+
+bool FontManager::hasXHangulMono() noexcept { return !xHangulMonoFile(FontWeight::Regular).empty(); }
 
 bool FontManager::textInXHangul() noexcept {
     return chosenFont() == shared::desktopfont::Font::XHangulAll && !xHangulPath().empty();

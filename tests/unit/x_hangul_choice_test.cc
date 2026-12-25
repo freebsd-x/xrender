@@ -15,6 +15,7 @@
 #include <unistd.h>
 
 #include "xrender/font_manager.h"
+#include "xrender/font_atlas.h"
 #include "xrender/text_shaper.h"
 
 #include <ft2build.h>
@@ -192,4 +193,41 @@ TEST(XHangulChoice, AnotherFamilysTextIsLeftAlone) {
     }
     if (FontFace* italic = FontManager::getFace("", FontWeight::Regular, FontStyle::Italic); italic && italic != regular)
         EXPECT_EQ(FontManager::standardFaceFor(static_cast<uint32_t>(italic->face_id_)), nullptr) << "italic";
+}
+
+// X Hangul Mono, asked for by name (Terminal), whatever the desktop's font is: a letter half
+// its em, a syllable the whole of it; its Bold a file of its own; italic it slanted, as wide;
+// its files not there, the standard monospace face itself.
+TEST(XHangulChoice, MonoByItsName) {
+    using fbx::xrender::FontStyle;
+    using fbx::xrender::FontWeight;
+    FontFace* standard = FontManager::getFace("monospace", FontWeight::Regular, FontStyle::Normal);
+    FontFace* mono = FontManager::getFace(FontManager::kXHangulMono, FontWeight::Regular, FontStyle::Normal);
+    EXPECT_EQ(FontManager::hasXHangulMono(), choice() != "missing");
+    if (choice() == "missing") {
+        EXPECT_EQ(mono, standard);
+        return;
+    }
+    ASSERT_NE(mono, nullptr);
+    EXPECT_EQ(familyOf(mono), "X Hangul Mono");
+    const auto advance = [](FontFace* f, FT_ULong c) {
+        EXPECT_EQ(FT_Load_Char(f->ft_face_, c, FT_LOAD_NO_SCALE), 0);
+        return static_cast<double>(f->ft_face_->glyph->advance.x) / f->ft_face_->units_per_EM;
+    };
+    for (FT_ULong c : {FT_ULong{'i'}, FT_ULong{'M'}, FT_ULong{'0'}, FT_ULong{' '}, FT_ULong{0xE9}}) EXPECT_DOUBLE_EQ(advance(mono, c), 0.5) << c;
+    for (FT_ULong c : {FT_ULong{0xAC00}, FT_ULong{0xD7A3}}) EXPECT_DOUBLE_EQ(advance(mono, c), 1.0) << c;
+    FontFace* bold = FontManager::getFace(FontManager::kXHangulMono, FontWeight::Bold, FontStyle::Normal);
+    ASSERT_NE(bold, nullptr);
+    EXPECT_NE(bold, mono);
+    EXPECT_EQ(familyOf(bold), "X Hangul Mono");
+    EXPECT_EQ(styleOf(bold), "Bold");
+    EXPECT_DOUBLE_EQ(advance(bold, 'M'), 0.5);
+    for (FontWeight w : {FontWeight::Regular, FontWeight::Bold}) {
+        FontFace* italic = FontManager::getFace(FontManager::kXHangulMono, w, FontStyle::Italic);
+        ASSERT_NE(italic, nullptr);
+        EXPECT_EQ(familyOf(italic), "X Hangul Mono");
+        EXPECT_TRUE(FontManager::isItalic(italic->face_id_));
+        for (const auto& g : fbx::xrender::TextShaper::getInstance().shapeText("Mi", italic->hb_font_, italic->face_id_, nullptr, 0))
+            EXPECT_NEAR(g.x_advance_, fbx::xrender::GlyphCache::kRefSize / 2.0, 0.51);   // (a cell)
+    }
 }
