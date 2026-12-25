@@ -13,22 +13,49 @@ weight (300, 400, 600, 700: the icons' four), with no outside tools:
     out/sdk/xrender/font_sheet /tmp/sheet.png --name "X Hangul" \
         --regular /usr/local/share/fonts/dejavu/DejaVuSans.ttf,/tmp/x-hangul-400.ttf
 
-Version 0.5 (2026-12-25; that day 0.1 without Latin, 0.2 without kerning, 0.3 and 0.4
-before and after the first evenness check): monoline, round ends, as the icons; every syllable from the
+Version 0.6 (2026-12-25; that day 0.1 without Latin, 0.2 without kerning, 0.3 and 0.4
+before and after the first evenness check, 0.5 three times the size): monoline, round ends, as the icons; every syllable from the
 rules alone, none corrected by hand yet. Not installed and not used by the desktop. It
 has a space and the ideographic space, the signs of ASCII and a few more (€ £ ¥ ₩ ° ± × ÷ ½
 … · • – — ‘ ’ “ ” ‹ › « »), the punctuation of Korean text (※ 〈 〉 「 」 、 。), and Western
 Europe's letters (À to ÿ, built from a letter and a mark; ß Æ æ Ø ø). The kerning is a list of
 pairs in latin.txt, in a classic `kern` table. Hanja and the rest come from the fonts behind it.
 
-Known, to do: kerning for more pairs than the common ones; Œ œ; the Latin x-height may want to be a little taller
-beside Hangul; the syllables with a horizontal vowel sit lower and look smaller than the
-others; heavy clusters (뷁, 쀍) crowd at Bold; ㅎ's and ㅇ's ovals vary with their box;
-each line is its own outline, so the file is large (about 12 MB a weight): joined outlines
-and TrueType's short coordinates would bring it to a few MB. Then a designer's look, as
-the study says.
+Known, to do: kerning for more pairs than the common ones; Œ œ; the Latin x-height may want
+to be a little taller beside Hangul; the busiest syllables are still dark at Bold (뼬 률);
+what the evenness check still finds (below). Then a designer's look, as the study says.
 
-The name is a working one. Under the SIL Open Font License 1.1, as the name table says.
+The file is about 4.2 to 4.7 MB a weight (NanumGothic Regular: 4.7 MB). Since 0.6 it keeps
+each point as a step from the last, a byte where it fits, with flags repeated; leaves out
+the on-curve points midway between two off-curve ones (TrueType puts them back); and draws
+each circle in as few curves as keep it within half a unit of the true one. Before, about
+13 MB. Drawn at 64 px, every character of 0.6 is as 0.5's: no advance changed, the pixels
+a fifth of a level apart on average, the worst one 42 levels of 255.
+
+The name is a working one; on 2026-12-25 no font of that name was found (there are display
+fonts called "Hangul" and "Hangeul"). Under the SIL Open Font License 1.1, as the name table
+says.
+
+## Its own work
+
+Every form here was written as lines and arcs on a 100-unit grid in `hangul.txt` and
+`latin.txt`; no other font's outlines, points or files were read to make it. The one
+number taken from another font is where the Latin capitals' middle sits (DejaVu's 729 / 2),
+for lining Hangul up with Latin text. A comparison of the shapes, 2026-12-25 (each
+character cut to its box, scaled to 48 by 48, blurred, correlated; 1 is the same shape):
+
+| | median | most alike |
+|---|---|---|
+| X Hangul 400 and NanumGothic, the 11,172 syllables | 0.631 | 0.961 (뾰) |
+| NanumGothic Regular and its Bold: one design, two weights | 0.916 | 0.984 |
+| X Hangul 400 and DejaVu Sans, Latin | 0.882 | 0.993 (T) |
+| NanumGothic and DejaVu Sans, Latin: two designs | 0.930 | 0.992 |
+
+The Hangul is far from Nanum (the one Korean font here), much further than Nanum's own two
+weights from each other; a few plain syllables of straight lines come out close in any two
+gothics. Latin letters are close in any two sans fonts at this measure, so for them the
+evidence is how they were made, above.
+
 
 ## How even the syllables are
 

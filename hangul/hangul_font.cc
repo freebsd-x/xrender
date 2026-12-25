@@ -202,7 +202,16 @@ void orient(Contour& c, bool hole) {
 // An arc of a circle (rx, ry: an oval), from angle a to b (radians, y up), as quadratic
 // pieces of at most 45 degrees: the end points on the curve, the middles off it.
 void arc(Contour& c, double cx, double cy, double rx, double ry, double a, double b) {
-    const int n = std::max(1, static_cast<int>(std::ceil(std::abs(b - a) / (std::numbers::pi / 4) - 1e-9)));
+    // As few curves as keep it within half a unit of the circle: a sixth of a circle for a line's
+    // round end, less for the big ovals (O, ㅇ).
+    const double r = std::max(std::abs(rx), std::abs(ry));
+    double most = std::numbers::pi / 3;
+    while (most > std::numbers::pi / 12) {
+        const double c = std::cos(most / 2);
+        if (r * ((c + 1 / c) / 2 - 1) <= 0.5) break;
+        most -= std::numbers::pi / 36;
+    }
+    const int n = std::max(1, static_cast<int>(std::ceil(std::abs(b - a) / most - 1e-9)));
     const double step = (b - a) / n, k = 1 / std::cos(step / 2);
     c.push_back({cx + rx * std::cos(a), cy + ry * std::sin(a), true});
     for (int i = 0; i < n; ++i) {
@@ -408,19 +417,47 @@ bool write(const char* path, const std::vector<Glyph>& glyphs, const std::vector
         if (g.contours.empty()) { hmtx.u16(g.advance); hmtx.u16(0); continue; }
         int x0 = 32767, y0 = 32767, x1 = -32768, y1 = -32768, pts = 0;
         std::vector<int> ends;
-        Bytes flags, xs, ys;
-        int px = 0, py = 0;
+        // The points as the file keeps them: rounded, and without an on-curve point midway
+        // between two off-curve ones (TrueType puts it back), then each a step from the last,
+        // a byte where it fits, with flags repeated (about a quarter of the size in all).
+        struct P { int x, y; bool on; };
+        std::vector<P> kept;
         for (const Contour& c : g.contours) {
-            for (const Pt& p : c) {
-                const int x = static_cast<int>(std::lround(p.x)), y = static_cast<int>(std::lround(p.y));
-                x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y);
-                flags.u8(p.on ? 1 : 0);
-                xs.u16(x - px); ys.u16(y - py);
-                px = x; py = y;
+            std::vector<P> r;
+            for (const Pt& p : c) r.push_back({static_cast<int>(std::lround(p.x)), static_cast<int>(std::lround(p.y)), p.on});
+            const size_t n = r.size();
+            for (size_t i = 0; i < n; ++i) {
+                const P& q = r[i];
+                x0 = std::min(x0, q.x); x1 = std::max(x1, q.x); y0 = std::min(y0, q.y); y1 = std::max(y1, q.y);
+                const P& a = r[(i + n - 1) % n];
+                const P& b = r[(i + 1) % n];
+                if (n > 3 && q.on && !a.on && !b.on && std::abs(2 * q.x - a.x - b.x) <= 1 && std::abs(2 * q.y - a.y - b.y) <= 1) continue;
+                kept.push_back(q);
                 ++pts;
             }
             ends.push_back(pts - 1);
         }
+        Bytes flags, xs, ys;
+        int px = 0, py = 0, last = -1, repeats = 0;
+        const auto flush = [&] {
+            if (last < 0) return;
+            if (repeats == 0) flags.u8(last);
+            else { flags.u8(last | 8); flags.u8(repeats); }
+        };
+        for (const P& q : kept) {
+            const int dx = q.x - px, dy = q.y - py;
+            int f = q.on ? 1 : 0;
+            if (dx == 0) f |= 16;
+            else if (std::abs(dx) < 256) { f |= 2 | (dx > 0 ? 16 : 0); xs.u8(std::abs(dx)); }
+            else xs.u16(dx);
+            if (dy == 0) f |= 32;
+            else if (std::abs(dy) < 256) { f |= 4 | (dy > 0 ? 32 : 0); ys.u8(std::abs(dy)); }
+            else ys.u16(dy);
+            if (f == last && repeats < 255) ++repeats;
+            else { flush(); last = f; repeats = 0; }
+            px = q.x; py = q.y;
+        }
+        flush();
         glyf.u16(static_cast<int>(g.contours.size()));
         for (const int v : {x0, y0, x1, y1}) glyf.u16(v);
         for (const int e : ends) glyf.u16(e);
@@ -497,8 +534,8 @@ bool write(const char* path, const std::vector<Glyph>& glyphs, const std::vector
 
     // name: Windows English only.
     const std::vector<std::pair<int, std::string>> names = {
-        {0, "Copyright 2026 the FreeBSD-X authors"}, {1, family}, {2, style}, {3, family + " " + style + " 0.1"},
-        {4, family + " " + style}, {5, "Version 0.1"}, {6, "XHangul-" + style},
+        {0, "Copyright 2026 the FreeBSD-X authors"}, {1, family}, {2, style}, {3, family + " " + style + " 0.6"},
+        {4, family + " " + style}, {5, "Version 0.6"}, {6, "XHangul-" + style},
         {13, "This Font Software is licensed under the SIL Open Font License, Version 1.1."}, {14, "https://openfontlicense.org"}};
     Bytes name, strs;
     name.u16(0); name.u16(static_cast<int>(names.size())); name.u16(6 + 12 * static_cast<int>(names.size()));
