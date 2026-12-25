@@ -14,6 +14,8 @@
 #include <hb-ft.h>
 #include <hb-ot.h>
 
+#include <shared/desktop_font.h>
+
 #include <fcntl.h>
 #include <limits.h>
 #include <sys/stat.h>
@@ -24,6 +26,7 @@
 #endif
 
 #include <atomic>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -611,7 +614,13 @@ bool FontManager::isBold(uint32_t face_id) noexcept {
 
 // boldOf, remembered: it reads font files by path, which the sandbox shuts out, and the
 // fallbacks' bolds are found before it (XApplication); their italics may be wanted after.
+static const std::string& xHangulPath() noexcept;
 static std::string boldPathOf(const std::string& regular) noexcept {
+    // (X Hangul isn't fontconfig's: its bold is the file beside it)
+    if (const std::string& x = xHangulPath(); !x.empty() && regular == x) {
+        const std::string bold = x.substr(0, x.size() - std::string("Regular.ttf").size()) + "Bold.ttf";
+        return ::access(bold.c_str(), R_OK) == 0 ? bold : std::string();
+    }
     static std::mutex mu;
     static std::map<std::string, std::string> known;
     {
@@ -713,11 +722,56 @@ static bool fileHas(const std::string& path, FcChar32 c) noexcept {
     return has;
 }
 
-// The Korean sans: the system's (fontconfig's pick for "ko"), else the desktop's own
+// X Hangul, our own Korean font (sdk/xrender/hangul), when the person chose it (Settings >
+// Appearance; shared/desktop_font.h): its Regular, or empty. Read once, at the first face (the
+// apps' preload, before their sandbox). Looked for in share/freebsdx/x-hangul (its own folder:
+// not the fonts' one, which fontconfig is given, so it's never picked unchosen) and, run
+// from a build folder, where the hangul_font tool makes them; $FBX_XHANGUL_DIR alone if set
+// (the tests).
+// Chosen and not found: the standard, said once in the log.
+static const std::string& xHangulPath() noexcept {
+    static const std::string path = []() -> std::string {
+        try {
+            if (shared::desktopfont::read() != shared::desktopfont::Font::XHangul) return {};
+            std::vector<std::string> dirs;
+            if (const char* own = std::getenv("FBX_XHANGUL_DIR"); own && *own) dirs.emplace_back(own);
+            else {
+                if (const std::string exe = programDirectory(); !exe.empty()) {
+                    dirs.push_back(exe + "/../share/freebsdx/x-hangul");
+                    // The build folder's (sdk/xrender's, where hangul_font makes them), only when
+                    // the program runs from one: meson-private beside its top. Installed, never: a
+                    // folder above a program may be anyone's.
+                    std::string up = exe;
+                    for (int i = 0; i < 4; ++i, up += "/..")
+                        if (::access((up + "/meson-private").c_str(), F_OK) == 0) {
+                            dirs.push_back(up + "/sdk/xrender");
+                            break;
+                        }
+                }
+                dirs.emplace_back("/usr/local/share/freebsdx/x-hangul");
+            }
+            for (const std::string& d : dirs) {
+                const std::string p = d + "/XHangul-Regular.ttf";
+                if (::access(p.c_str(), R_OK) == 0 && fileHas(p, 0xAC00)) {
+                    std::cout << "[xrender] FontManager: Korean text in X Hangul (" << p << ").\n";
+                    return p;
+                }
+            }
+            std::cerr << "[xrender] FontManager: X Hangul was chosen, but its files aren't here:"
+                         " Korean text in the standard font.\n";
+        } catch (...) {
+        }
+        return {};
+    }();
+    return path;
+}
+
+// The Korean sans: X Hangul if chosen (above), else the system's (fontconfig's pick for "ko"), else the desktop's own
 // NanumGothic, made known to fontconfig only then (so its bold is found the same way).
 // With neither, Hangul would draw as nothing: said once in the log.
 static const std::string& koreanSans() noexcept {
     static const std::string path = [] {
+        if (const std::string& x = xHangulPath(); !x.empty()) return x;
         if (std::string p = sansForLanguage("ko"); !p.empty() && fileHas(p, 0xAC00)) return p;
         if (const std::string& own = FontManager::bundledFontDir();
             !own.empty() && FcConfigAppFontAddDir(nullptr, reinterpret_cast<const FcChar8*>(own.c_str()))) {
