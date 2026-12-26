@@ -15,7 +15,7 @@ libxraster = static_library('xraster', 'src/raster.cc',
 )
 xraster_dep = declare_dependency(link_with : libxraster, include_directories : include_directories('include'))
 
-# Sources compiled into libfreebsdx-ui (app-facing subset of xrender)
+# Sources compiled into libfbx-ui (app-facing subset of xrender)
 xrender_app_srcs = files(
   'src/display_list.cc',
   'src/font_atlas.cc',
