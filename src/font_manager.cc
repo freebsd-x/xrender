@@ -796,7 +796,8 @@ static std::vector<std::string> xHangulDirs() {
 
 // X Hangul, our own Korean font (sdk/xrender/hangul), when the person chose it (Settings >
 // Appearance; shared/desktop_font.h): its Regular, or empty. Read once, at the first face (the
-// apps' preload, before their sandbox). Looked for in share/freebsdx/x-hangul (its own folder:
+// apps' preload, before their sandbox). In the style chosen (Round, Serif), or plain if that
+// one's files aren't there (said in the log). Looked for in share/freebsdx/x-hangul (its own folder:
 // not the fonts' one, which fontconfig is given, so it's never picked unchosen) and, run
 // from a build folder, where the hangul_font tool makes them; $FBX_XHANGUL_DIR alone if set
 // (the tests).
@@ -806,14 +807,23 @@ static const std::string& xHangulPath() noexcept {
         try {
             if (chosenFont() == shared::desktopfont::Font::Standard) return {};
             const std::vector<std::string> dirs = xHangulDirs();
-            for (const std::string& d : dirs) {
-                const std::string p = d + "/XHangul-Regular.ttf";
-                if (::access(p.c_str(), R_OK) == 0 && fileHas(p, 0xAC00)) {
-                    std::cout << "[xrender] FontManager: "
-                              << (chosenFont() == shared::desktopfont::Font::XHangulAll ? "Korean and English" : "Korean")
-                              << " text in X Hangul (" << p << ").\n";
-                    return p;
+            const auto style = shared::desktopfont::readStyle();
+            std::vector<std::string> names = {"XHangul"};
+            if (style == shared::desktopfont::Style::Round) names.insert(names.begin(), "XHangulRound");
+            if (style == shared::desktopfont::Style::Serif) names.insert(names.begin(), "XHangulSerif");
+            for (const std::string& name : names) {
+                for (const std::string& d : dirs) {
+                    const std::string p = d + "/" + name + "-Regular.ttf";
+                    if (::access(p.c_str(), R_OK) == 0 && fileHas(p, 0xAC00)) {
+                        std::cout << "[xrender] FontManager: "
+                                  << (chosenFont() == shared::desktopfont::Font::XHangulAll ? "Korean and English" : "Korean")
+                                  << " text in X Hangul (" << p << ").\n";
+                        return p;
+                    }
                 }
+                if (names.size() > 1 && name == names.front())
+                    std::cerr << "[xrender] FontManager: X Hangul's " << shared::desktopfont::styleWord(style)
+                              << " style was chosen, but its files aren't here: the plain one.\n";
             }
             std::cerr << "[xrender] FontManager: X Hangul was chosen, but its files aren't here:"
                          " Korean text in the standard font.\n";
@@ -850,13 +860,19 @@ bool FontManager::textInXHangul() noexcept {
 }
 
 // X Hangul's file for a weight: its Light, Regular or Bold (SemiBold and up: the Bold, as
-// the Korean faces have it); the Regular if that one's missing.
+// the Korean faces have it); the Regular if that one's missing. Round and Serif have no Light
+// (only big numerals use it): the plain one's, beside them.
 std::string FontManager::xHangulFileFor(FontWeight weight) noexcept {
     const std::string& regular = xHangulPath();
     if (regular.empty()) return {};
     const char* name = weight <= FontWeight::Light ? "Light" : weight >= FontWeight::SemiBold ? "Bold" : "Regular";
     const std::string p = regular.substr(0, regular.size() - std::string("Regular.ttf").size()) + name + ".ttf";
-    return ::access(p.c_str(), R_OK) == 0 ? p : regular;
+    if (::access(p.c_str(), R_OK) == 0) return p;
+    if (weight <= FontWeight::Light) {
+        const std::string plain = regular.substr(0, regular.find_last_of('/') + 1) + "XHangul-Light.ttf";
+        if (::access(plain.c_str(), R_OK) == 0) return plain;
+    }
+    return regular;
 }
 
 FontFace* FontManager::standardFace(FontWeight weight, bool italic) noexcept {

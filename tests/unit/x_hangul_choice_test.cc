@@ -2,8 +2,8 @@
 // for Korean text when chosen and its files are found; the standard (here the desktop's own
 // NanumGothic: fontconfig is given no fonts, as in bundled_font_test) when it isn't chosen,
 // and when it's chosen but the files aren't there; and X Hangul for Korean and English: the
-// desktop's text in it, what it hasn't from the standard face. Run four times, $FBX_TEST_CHOICE
-// saying which: "found", "missing", "none", "all" (each its own process: the choice is read
+// desktop's text in it, what it hasn't from the standard face. Run once for each $FBX_TEST_CHOICE:
+// "found", "missing", "none", "all", "round" and "serif" (all, in that style), "partial" (each its own process: the choice is read
 // once; "all" with the system's fonts, for a standard face to be had).
 #include <gtest/gtest.h>
 
@@ -32,6 +32,12 @@ std::string choice() {
     return c ? c : "none";
 }
 
+// Korean and English, in one of the styles; Korean alone in X Hangul too ("partial": Round chosen,
+// only the plain one's files there).
+bool all() { return choice() == "all" || choice() == "round" || choice() == "serif"; }
+bool xHangul() { return all() || choice() == "found" || choice() == "partial"; }
+std::string family() { return choice() == "round" ? "X Hangul Round" : choice() == "serif" ? "X Hangul Serif" : "X Hangul"; }
+
 class Chosen : public ::testing::Environment {
 public:
     void SetUp() override {
@@ -41,11 +47,21 @@ public:
         std::ofstream(g_dir + "/fonts.conf")
             << "<?xml version=\"1.0\"?>\n<!DOCTYPE fontconfig SYSTEM \"fonts.dtd\">\n"
                "<fontconfig><cachedir>" << g_dir << "/cache</cachedir></fontconfig>\n";
-        if (choice() != "all") ::setenv("FONTCONFIG_FILE", (g_dir + "/fonts.conf").c_str(), 1);
+        if (!all()) ::setenv("FONTCONFIG_FILE", (g_dir + "/fonts.conf").c_str(), 1);
         ::setenv("XDG_DATA_HOME", (g_dir + "/data").c_str(), 1);
         if (choice() != "none") {
             std::filesystem::create_directories(g_dir + "/data/freebsdx/desktop");
-            std::ofstream(g_dir + "/data/freebsdx/desktop/desktop-font") << (choice() == "all" ? "x-hangul-all\n" : "x-hangul\n");
+            std::ofstream(g_dir + "/data/freebsdx/desktop/desktop-font") 
+                << (all() ? "x-hangul-all" : "x-hangul")
+                << (choice() == "round" || choice() == "partial" ? " round" : choice() == "serif" ? " serif" : "") << "\n";
+        }
+        if (choice() == "partial") {
+            const char* files = std::getenv("FBX_XHANGUL_DIR");
+            ASSERT_NE(files, nullptr);
+            std::filesystem::create_directories(g_dir + "/plain");
+            for (const char* f : {"XHangul-Regular.ttf", "XHangul-Bold.ttf", "XHangulMono-Regular.ttf", "XHangulMono-Bold.ttf"})
+                std::filesystem::create_symlink(std::string(files) + "/" + f, g_dir + "/plain/" + f);
+            ::setenv("FBX_XHANGUL_DIR", (g_dir + "/plain").c_str(), 1);
         }
         if (choice() == "missing") ::setenv("FBX_XHANGUL_DIR", (g_dir + "/nowhere").c_str(), 1);
         FontManager::init();
@@ -68,15 +84,15 @@ TEST(XHangulChoice, KoreanTextGetsTheChosenFont) {
     FontFace* k = FontManager::getHangulFace();
     ASSERT_NE(k, nullptr) << "Korean text would draw as nothing";
     ASSERT_NE(FT_Get_Char_Index(k->ft_face_, 0xD7A3), 0u);   // 힣, the last syllable
-    if (choice() == "found" || choice() == "all") EXPECT_EQ(familyOf(k), "X Hangul");
+    if (xHangul()) EXPECT_EQ(familyOf(k), family());
     else EXPECT_EQ(familyOf(k), "NanumGothic") << "not chosen, or not found: the standard";
 }
 
 TEST(XHangulChoice, BoldKoreanTextGetsItsBold) {
     FontFace* b = FontManager::getHangulFace(true);
     ASSERT_NE(b, nullptr);
-    if (choice() == "found" || choice() == "all") {
-        EXPECT_EQ(familyOf(b), "X Hangul");
+    if (xHangul()) {
+        EXPECT_EQ(familyOf(b), family());
         EXPECT_EQ(styleOf(b), "Bold");
     } else {
         EXPECT_EQ(familyOf(b), "NanumGothic");
@@ -94,7 +110,7 @@ TEST(XHangulChoice, ItalicKoreanTextStillDraws) {
 TEST(XHangulChoice, HanjaStillFromTheOtherFont) {
     FontFace* c = FontManager::getCjkFace();
     if (!c) GTEST_SKIP() << "no font with ideographs here";
-    EXPECT_NE(familyOf(c), "X Hangul");
+    EXPECT_NE(familyOf(c), family());
 }
 
 // For Korean and English: the default family's text in X Hangul at each weight; monospace as it
@@ -102,28 +118,28 @@ TEST(XHangulChoice, HanjaStillFromTheOtherFont) {
 TEST(XHangulChoice, AllTheDesktopsText) {
     using fbx::xrender::FontStyle;
     using fbx::xrender::FontWeight;
-    if (choice() != "all") {
+    if (!all()) {
         // The standard untouched: nothing in X Hangul but Korean (if chosen), no faces beside.
         (void)FontManager::getFace("", FontWeight::Regular, FontStyle::Normal);
         EXPECT_FALSE(FontManager::textInXHangul());
         EXPECT_EQ(FontManager::standardFace(FontWeight::Regular, false), nullptr);
         if (FontFace* r = FontManager::getFace("", FontWeight::Regular, FontStyle::Normal))
-            EXPECT_NE(familyOf(r), "X Hangul");
+            EXPECT_NE(familyOf(r), family());
         return;
     }
     FontFace* regular = FontManager::getFace("", FontWeight::Regular, FontStyle::Normal);
     ASSERT_NE(regular, nullptr);
     EXPECT_TRUE(FontManager::textInXHangul());
-    EXPECT_EQ(familyOf(regular), "X Hangul");
+    EXPECT_EQ(familyOf(regular), family());
     EXPECT_EQ(styleOf(regular), "Regular");
     EXPECT_EQ(styleOf(FontManager::getFace("", FontWeight::Bold, FontStyle::Normal)), "Bold");
     EXPECT_EQ(styleOf(FontManager::getFace("", FontWeight::SemiBold, FontStyle::Normal)), "Bold");
     EXPECT_EQ(styleOf(FontManager::getFace("", FontWeight::Light, FontStyle::Normal)), "Light");
     if (FontFace* mono = FontManager::getFace("monospace", FontWeight::Regular, FontStyle::Normal))
-        EXPECT_NE(familyOf(mono), "X Hangul");
+        EXPECT_NE(familyOf(mono), family());
     FontFace* standard = FontManager::standardFace(FontWeight::Regular, false);
     ASSERT_NE(standard, nullptr);
-    EXPECT_NE(familyOf(standard), "X Hangul");
+    EXPECT_NE(familyOf(standard), family());
 }
 
 // Italic text keeps the standard italic: X Hangul has none, and an upright one won't do.
@@ -132,13 +148,13 @@ TEST(XHangulChoice, ItalicTextKeepsTheStandardItalic) {
     using fbx::xrender::FontWeight;
     FontFace* italic = FontManager::getFace("", FontWeight::Regular, FontStyle::Italic);
     if (!italic) GTEST_SKIP() << "no default face here";
-    EXPECT_NE(familyOf(italic), "X Hangul");
+    EXPECT_NE(familyOf(italic), family());
     EXPECT_TRUE(FontManager::isItalic(italic->face_id_));
 }
 
 // Clocks, timers and columns of figures: X Hangul's digits are all one width, at each weight.
 TEST(XHangulChoice, DigitsAreOneWidth) {
-    if (choice() != "all") GTEST_SKIP() << "X Hangul isn't the desktop's text here";
+    if (!all()) GTEST_SKIP() << "X Hangul isn't the desktop's text here";
     using fbx::xrender::FontStyle;
     using fbx::xrender::FontWeight;
     for (const FontWeight w : {FontWeight::Light, FontWeight::Regular, FontWeight::Bold}) {
@@ -157,7 +173,7 @@ TEST(XHangulChoice, DigitsAreOneWidth) {
 // What X Hangul hasn't comes from the standard face, on the same line: Ω (Greek) beside A,
 // both on the baseline, nothing moved up or down.
 TEST(XHangulChoice, AMixedLineKeepsItsBaseline) {
-    if (choice() != "all") GTEST_SKIP() << "X Hangul isn't the desktop's text here";
+    if (!all()) GTEST_SKIP() << "X Hangul isn't the desktop's text here";
     using fbx::xrender::FontStyle;
     using fbx::xrender::FontWeight;
     FontFace* regular = FontManager::getFace("", FontWeight::Regular, FontStyle::Normal);
@@ -180,7 +196,7 @@ TEST(XHangulChoice, AMixedLineKeepsItsBaseline) {
 // Another family's text doesn't take what it lacks from the standard sans: a monospace or serif
 // line missing a letter gets what it got before the choice, never by way of standardFaceFor.
 TEST(XHangulChoice, AnotherFamilysTextIsLeftAlone) {
-    if (choice() != "all") GTEST_SKIP() << "X Hangul isn't the desktop's text here";
+    if (!all()) GTEST_SKIP() << "X Hangul isn't the desktop's text here";
     using fbx::xrender::FontStyle;
     using fbx::xrender::FontWeight;
     FontFace* regular = FontManager::getFace("", FontWeight::Regular, FontStyle::Normal);

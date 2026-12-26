@@ -125,13 +125,25 @@ foreach w : [['Regular', '400'], ['Bold', '700']]
     install          : true,
     install_dir      : get_option('datadir') / 'freebsdx' / 'x-hangul')
 endforeach
+# X Hangul Round and Serif, its other two styles (Settings > Appearance). +17 MB.
+foreach s : [['Round', '--round'], ['Serif', '--serif']]
+  foreach w : [['Regular', '400'], ['Bold', '700']]
+    x_hangul += custom_target('XHangul' + s[0] + '-' + w[0],
+      input            : ['hangul/hangul.txt', 'hangul/latin.txt'],
+      output           : 'XHangul' + s[0] + '-' + w[0] + '.ttf',
+      command          : [hangul_font, '@INPUT0@', '@OUTPUT@', '--weight=' + w[1], '--latin=@INPUT1@', s[1]],
+      build_by_default : true,
+      install          : true,
+      install_dir      : get_option('datadir') / 'freebsdx' / 'x-hangul')
+  endforeach
+endforeach
 install_data('hangul/OFL.txt', install_dir : get_option('datadir') / 'freebsdx' / 'x-hangul')
 if gtest_dep.found()
   # The desktop's font as chosen (Settings > Appearance): X Hangul, found; not found; not chosen.
   x_hangul_choice_test = executable('xrender_x_hangul_choice_test', 'tests/unit/x_hangul_choice_test.cc',
     include_directories : xrender_inc,
     dependencies        : [gtest_dep, xrender_dep])
-  foreach c : ['found', 'missing', 'none', 'all']
+  foreach c : ['found', 'missing', 'none', 'all', 'round', 'serif', 'partial']
     test('xrender x hangul ' + c, x_hangul_choice_test,
       env     : {'FBX_FONT_DIR' : meson.current_source_dir() / 'fonts', 'FBX_TEST_CHOICE' : c,
                  'FBX_XHANGUL_DIR' : meson.current_build_dir()},
