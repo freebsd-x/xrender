@@ -4,8 +4,16 @@
 #   freetype_dep, harfbuzz_dep, fontconfig_dep, libpng_dep, libjpeg_dep,
 #   vulkan_dep, gtest_dep
 # Exports:
+#   libxraster, xraster_dep — the CPU rasterizer alone
 #   libxrender  — static_library target
 #   xrender_dep — declare_dependency wrapping libxrender
+
+# The CPU rasterizer (xrender/raster.h): by itself, with nothing but the standard library
+# under it, so the web engine and its tests take it without the rest of xrender.
+libxraster = static_library('xraster', 'src/raster.cc',
+  include_directories : include_directories('include'),
+)
+xraster_dep = declare_dependency(link_with : libxraster, include_directories : include_directories('include'))
 
 # Sources compiled into libfreebsdx-ui (app-facing subset of xrender)
 xrender_app_srcs = files(
@@ -50,6 +58,12 @@ if gtest_dep.found()
       'tests/unit/svg_engine_test.cc',
       include_directories : xrender_inc,
       dependencies        : [gtest_dep, xrender_dep]),
+    suite : 'unit')
+  # The CPU rasterizer: coverage, curves, strokes, gradients, layers.
+  test('xrender raster',
+    executable('xrender_raster_test',
+      'tests/unit/raster_test.cc',
+      dependencies : [gtest_dep, xraster_dep]),
     suite : 'unit')
   # JPEG pictures: colours, orientation, sizes, damaged files.
   test('xrender image_decoder',
