@@ -330,7 +330,11 @@ uint32_t g_code = 0;      // the Latin letter being drawn (its base, if it has a
 
 constexpr double kFoot = 40;   // how far a foot goes out from its stem, at most
 struct Pen { double x, y; };   // half its width and height
-Pen pen() { return {g_half * 1.08, g_half * 0.6}; }
+// A level line is no thinner than kLevel (half of it), whatever the weight and however many lines
+// the syllable has: 49 units, 0.64 of a pixel at 13 px. Thinner (41 at Regular, 33 in a syllable
+// full of lines) it was half a pixel or less there, and grey. Never so thick that the pen is round.
+constexpr double kLevel = 24.5;
+Pen pen() { const double x = g_half * 1.08; return {x, std::max(g_half * 0.6, std::min(kLevel, x * 0.85))}; }
 // The pen of the jamo being drawn: smaller than pen() where it's crowded (letterPen); x 0: none.
 Pen g_letterPen = {0, 0};
 Pen penNow() { return g_letterPen.x > 0 ? g_letterPen : pen(); }
@@ -364,7 +368,7 @@ Pen letterPen(const Letter& l, double wb, double hb) {
     if (kx < 1e6) x = std::min(x, kx * wb / (2.7 + 2 * kx));
     if (slants && ku > 0) x = std::min(x, ku * wb / (4.4 + 2 * ku));
     if (ky < 1e6) y = std::min(y, ky * hb / (3 + 2 * ky));
-    return {std::max(x, full.x * 0.5), std::max(y, full.y * 0.7)};
+    return {std::max(x, full.x * 0.5), std::max(y, full.y * 0.8)};
 }
 
 // From a line's middle to its side, going (tx, ty): where the pen's edge is furthest out.

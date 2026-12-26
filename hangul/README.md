@@ -110,9 +110,16 @@ jamo (ㅃ, ㅍ, ㅆ) the pen is smaller, worked out together with the lines' pla
 so its white stays open; a syllable's lines are thinner the more ink they'd have, an upright
 counting for more than a level line. 3.6 MB at Regular, 3.5 at Bold.
 
-By hangul_check its darkest syllable (뺴) is 0.091 from the median at Regular and Bold (X
-Hangul's 0.055), its lightest (그) 0.088 and 0.107 (X Hangul's 0.103). Its level lines are
-41 units at Regular, half a pixel at 13 px: it is for 15 px and up, X Hangul for smaller.
+By hangul_check its darkest syllable is 0.083 from the median at Regular (뺴) and 0.090 at Bold
+(뼤) (X Hangul's 0.055), its lightest (그) 0.103 and 0.108 (X Hangul's 0.103).
+
+A level line is never thinner than 49 units, whatever the weight and however full the syllable
+(kLevel): 0.64 of a pixel at 13 px. Before, Regular's were 41 units, and 33 in a syllable full
+of lines: half a pixel or less at 13 px, where they came out grey, 295 syllables' under half
+a pixel. Now none is, at 13 px or at 12 (the syllables' median 0.62 of a pixel at 13 px, from
+0.50; X Hangul's is 0.88). A crowded jamo's pen is at least 0.8 of the syllable's in height
+(0.7 before). Bold's lines were thick enough and are nearly as they were. It reads from 13 px;
+X Hangul is still the clearer below 15.
 
 Against two serif Korean fonts by others, 2026-12-25, on all 11,172 syllables (the coarser
 measure of X Hangul Round's table):
@@ -128,7 +135,8 @@ measure of X Hangul Round's table):
 | X Hangul Serif and X Hangul | 0.916 | 0.982 |
 
 It is far from both, much further than they are from each other: its syllables have X Hangul's
-build, not a myeongjo's. The fonts were only measured, after the letters were drawn.
+build, not a myeongjo's. The fonts were only measured, after the letters were drawn. (With the level
+lines' least width, 2026-12-26: 0.364 and 0.410 against Nanum Myeongjo, as far as before.)
 
 ## Its own work
 
