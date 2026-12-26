@@ -2,6 +2,7 @@
 #include <condition_variable>
 #include <functional>
 #include <mutex>
+#include <system_error>
 #include <thread>
 #include <atomic>
 
@@ -384,7 +385,10 @@ public:
 
 private:
     SdfPool() {
-        for (unsigned i = 1; i < std::min(g_cores, 8u); ++i) std::thread([this] { loop(); }).detach();
+        // (No memory for one just then: with those there are. run()'s own thread works too.)
+        try {
+            for (unsigned i = 1; i < std::min(g_cores, 8u); ++i) std::thread([this] { loop(); }).detach();
+        } catch (const std::system_error&) {}
     }
     void loop() {
         uint64_t seen = 0;
