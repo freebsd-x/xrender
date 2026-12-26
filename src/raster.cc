@@ -139,6 +139,16 @@ Canvas::Canvas(uint32_t width, uint32_t height)
     resetClip();
 }
 
+void Canvas::use(int x0, int y0, int x1, int y1) {
+    x0 = std::max(x0, 0);
+    y0 = std::max(y0, 0);
+    x1 = std::min(x1, static_cast<int>(width_));
+    y1 = std::min(y1, static_cast<int>(height_));
+    if (x1 <= x0 || y1 <= y0) return;
+    if (used_[2] <= used_[0]) used_ = {x0, y0, x1, y1};
+    else used_ = {std::min(used_[0], x0), std::min(used_[1], y0), std::max(used_[2], x1), std::max(used_[3], y1)};
+}
+
 void Canvas::setClip(float x, float y, float w, float h) {
     clip_x0_ = std::clamp(floorInt(x), 0, static_cast<int>(width_));
     clip_y0_ = std::clamp(floorInt(y), 0, static_cast<int>(height_));
@@ -154,6 +164,7 @@ void Canvas::resetClip() {
 }
 
 void Canvas::blendSpan(uint32_t y, uint32_t x0, uint32_t x1, const float* cover, const Paint& paint) {
+    use(static_cast<int>(x0), static_cast<int>(y), static_cast<int>(x1), static_cast<int>(y) + 1);
     const Premul solid = premul(paint.color, paint.opacity);
     std::optional<Matrix> inv;
     if (paint.gradient) inv = paint.gradient->to_canvas.inverse();
@@ -278,17 +289,42 @@ void Canvas::fill(const Contours& contours, bool even_odd, const Paint& paint) {
 
 Canvas Canvas::fromAlpha(uint32_t width, uint32_t height, const std::vector<float>& alpha) {
     Canvas out(width, height);
+    out.useAll();
     for (size_t i = 0; i < alpha.size() && i * 4 + 3 < out.px_.size(); ++i) out.px_[i * 4 + 3] = alpha[i];
     return out;
 }
 
 Canvas Canvas::coverage(uint32_t width, uint32_t height, const Contours& contours, bool even_odd) {
     Canvas out(width, height);
-    scan(contours, even_odd, 0, 0, static_cast<int>(width), static_cast<int>(height), [&](int y, const float* cover, int x0, int x1) {
-        float* row = out.px_.data() + static_cast<size_t>(y) * width * 4;
+    out.cover(contours, even_odd);
+    return out;
+}
+
+void Canvas::cover(const Contours& contours, bool even_odd) {
+    scan(contours, even_odd, 0, 0, static_cast<int>(width_), static_cast<int>(height_), [&](int y, const float* cover, int x0, int x1) {
+        use(x0, y, x1, y + 1);
+        float* row = px_.data() + static_cast<size_t>(y) * width_ * 4;
         for (int x = x0; x < x1; ++x) row[static_cast<size_t>(x) * 4 + 3] = std::min(1.0f, std::fabs(cover[x]));
     });
-    return out;
+}
+
+void Canvas::toMask(bool luminance, const Canvas* through) {
+    if (through && (through->width_ != width_ || through->height_ != height_)) through = nullptr;
+    for (int y = used_[1]; y < used_[3]; ++y)
+        for (int x = used_[0]; x < used_[2]; ++x) {
+            const size_t i = (static_cast<size_t>(y) * width_ + static_cast<size_t>(x)) * 4;
+            float k = luminance ? 0.2126f * px_[i] + 0.7152f * px_[i + 1] + 0.0722f * px_[i + 2] : px_[i + 3];
+            if (through) k *= through->px_[i + 3];
+            px_[i] = px_[i + 1] = px_[i + 2] = 0;
+            px_[i + 3] = k;
+        }
+}
+
+void Canvas::clear() {
+    for (int y = used_[1]; y < used_[3]; ++y)
+        std::memset(&px_[(static_cast<size_t>(y) * width_ + static_cast<size_t>(used_[0])) * 4], 0, static_cast<size_t>(used_[2] - used_[0]) * 4 * sizeof(float));
+    used_ = {0, 0, 0, 0};
+    resetClip();
 }
 
 std::vector<float> coverageOf(int w, int h, const Contours& contours, bool even_odd) {
@@ -312,6 +348,7 @@ void Canvas::drawRaster(const Raster& image, float x, float y, float w, float h,
     const int y0 = std::max(clip_y0_, floorInt(y));
     const int x1 = std::min(clip_x1_, toInt(std::ceil(x + w)));
     const int y1 = std::min(clip_y1_, toInt(std::ceil(y + h)));
+    use(x0, y0, x1, y1);
     const float sx = static_cast<float>(image.width) / w, sy = static_cast<float>(image.height) / h;
     const auto texel = [&](int tx, int ty) {
         tx = std::clamp(tx, 0, static_cast<int>(image.width) - 1);
@@ -367,6 +404,7 @@ void Canvas::drawRaster(const Raster& image, const Matrix& to_canvas, float opac
     }
     const int x0 = std::max(clip_x0_, floorInt(minx)), x1 = std::min(clip_x1_, toInt(std::ceil(maxx)));
     const int y0 = std::max(clip_y0_, floorInt(miny)), y1 = std::min(clip_y1_, toInt(std::ceil(maxy)));
+    use(x0, y0, x1, y1);
     // Pixel for pixel (a canvas drawing an image at its own size): each as it is.
     if (!tint && to_canvas.a == 1 && to_canvas.b == 0 && to_canvas.c == 0 && to_canvas.d == 1 && std::abs(to_canvas.e) < 1e6f &&
         std::abs(to_canvas.f) < 1e6f && to_canvas.e == std::floor(to_canvas.e) && to_canvas.f == std::floor(to_canvas.f) &&
@@ -546,8 +584,12 @@ Rgb blendColor(BlendMode m, Rgb cb, Rgb cs) {
 void Canvas::composite(const Canvas& layer, float opacity, const Canvas* mask, BlendMode blend) {
     if (layer.width_ != width_ || layer.height_ != height_) return;
     if (mask && (mask->width_ != width_ || mask->height_ != height_)) return;
-    for (int y = clip_y0_; y < clip_y1_; ++y)
-        for (int x = clip_x0_; x < clip_x1_; ++x) {
+    // (Only where the layer has anything, and the mask.)
+    std::array<int, 4> at{std::max(clip_x0_, layer.used_[0]), std::max(clip_y0_, layer.used_[1]), std::min(clip_x1_, layer.used_[2]), std::min(clip_y1_, layer.used_[3])};
+    if (mask) at = {std::max(at[0], mask->used_[0]), std::max(at[1], mask->used_[1]), std::min(at[2], mask->used_[2]), std::min(at[3], mask->used_[3])};
+    use(at[0], at[1], at[2], at[3]);
+    for (int y = at[1]; y < at[3]; ++y)
+        for (int x = at[0]; x < at[2]; ++x) {
             const size_t i = (static_cast<size_t>(y) * width_ + static_cast<size_t>(x)) * 4;
             const float k = opacity * (mask ? mask->px_[i + 3] : 1.0f);
             if (k <= 0) continue;
@@ -581,6 +623,7 @@ void Canvas::composite(const Canvas& layer, float opacity, const Canvas* mask, B
 void Canvas::composite(const Canvas& layer, CompositeOp op, const Canvas* mask) {
     if (layer.width_ != width_ || layer.height_ != height_) return;
     if (mask && (mask->width_ != width_ || mask->height_ != height_)) return;
+    useAll();
     for (int y = clip_y0_; y < clip_y1_; ++y)
         for (int x = clip_x0_; x < clip_x1_; ++x) {
             const size_t i = (static_cast<size_t>(y) * width_ + static_cast<size_t>(x)) * 4;
@@ -632,14 +675,43 @@ void boxBlur(std::vector<float>& px, std::vector<float>& tmp, uint32_t n_lines, 
 
 }  // namespace
 
+namespace {
+
+// (The spec's box size for a deviation; past 100px of blur, no more.)
+int blurRadius(float sd) {
+    if (!(sd > 0.1f)) return 0;
+    const int d = static_cast<int>(std::floor(std::min(sd, 100.0f) * 3 * std::sqrt(2 * 3.14159265f) / 4 + 0.5f));
+    return std::max(1, d / 2);
+}
+
+}  // namespace
+
+int Canvas::blurReach(float deviation) { return 3 * blurRadius(deviation); }
+
+Canvas Canvas::cropped(const std::array<int, 4>& box) const {
+    const int x0 = std::clamp(box[0], 0, static_cast<int>(width_)), y0 = std::clamp(box[1], 0, static_cast<int>(height_));
+    const int x1 = std::clamp(box[2], x0, static_cast<int>(width_)), y1 = std::clamp(box[3], y0, static_cast<int>(height_));
+    Canvas out(static_cast<uint32_t>(x1 - x0), static_cast<uint32_t>(y1 - y0));
+    out.useAll();
+    const size_t row = static_cast<size_t>(x1 - x0) * 4;
+    for (int y = y0; y < y1 && row; ++y)
+        std::memcpy(&out.px_[static_cast<size_t>(y - y0) * row], &px_[(static_cast<size_t>(y) * width_ + static_cast<size_t>(x0)) * 4], row * sizeof(float));
+    return out;
+}
+
+void Canvas::put(const Canvas& part, int x, int y) {
+    const int x0 = std::max(0, x), x1 = static_cast<int>(std::min<int64_t>(width_, static_cast<int64_t>(x) + part.width_));
+    const int y0 = std::max(0, y), y1 = static_cast<int>(std::min<int64_t>(height_, static_cast<int64_t>(y) + part.height_));
+    if (x1 <= x0) return;
+    use(x0, y0, x1, y1);
+    for (int row = y0; row < y1; ++row)
+        std::memcpy(&px_[(static_cast<size_t>(row) * width_ + static_cast<size_t>(x0)) * 4],
+                    &part.px_[(static_cast<size_t>(row - y) * part.width_ + static_cast<size_t>(x0 - x)) * 4], static_cast<size_t>(x1 - x0) * 4 * sizeof(float));
+}
+
 void Canvas::gaussianBlur(float sx, float sy) {
-    // (The spec's box size for a deviation; past 100px of blur, no more.)
-    const auto radius = [](float sd) {
-        if (!(sd > 0.1f)) return 0;
-        const int d = static_cast<int>(std::floor(std::min(sd, 100.0f) * 3 * std::sqrt(2 * 3.14159265f) / 4 + 0.5f));
-        return std::max(1, d / 2);
-    };
-    const int rx = radius(sx), ry = radius(sy);
+    const int rx = blurRadius(sx), ry = blurRadius(sy);
+    useAll();
     std::vector<float> tmp(static_cast<size_t>(std::max(width_, height_)) * 4);
     for (int pass = 0; pass < 3; ++pass) {
         boxBlur(px_, tmp, height_, width_, static_cast<size_t>(width_) * 4, 4, rx);
@@ -649,6 +721,7 @@ void Canvas::gaussianBlur(float sx, float sy) {
 
 void Canvas::offset(int dx, int dy) {
     if (dx == 0 && dy == 0) return;
+    useAll();
     std::vector<float> out(px_.size(), 0.0f);
     for (int64_t y = 0; y < height_; ++y) {
         const int64_t sy = y - dy;
@@ -667,6 +740,7 @@ void Canvas::alphaOnly() {
 }
 
 void Canvas::flood(Color color, float opacity) {
+    useAll();
     const float a = color.a / 255.0f * std::clamp(opacity, 0.0f, 1.0f);
     const float r = color.r / 255.0f * a, g = color.g / 255.0f * a, b = color.b / 255.0f * a;
     for (size_t i = 0; i < px_.size(); i += 4) {
@@ -678,6 +752,7 @@ void Canvas::flood(Color color, float opacity) {
 }
 
 void Canvas::colorMatrix(const std::array<float, 20>& m, bool linear) {
+    useAll();
     const auto to_linear = [](float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); };
     const auto from_linear = [](float c) { return c <= 0.0031308f ? c * 12.92f : 1.055f * std::pow(c, 1 / 2.4f) - 0.055f; };
     for (size_t i = 0; i < px_.size(); i += 4) {
@@ -700,8 +775,8 @@ void Canvas::colorMatrix(const std::array<float, 20>& m, bool linear) {
 Canvas::Covered Canvas::covered() const {
     Covered out;
     int x0 = static_cast<int>(width_), y0 = static_cast<int>(height_), x1 = 0, y1 = 0;
-    for (int y = 0; y < static_cast<int>(height_); ++y)
-        for (int x = 0; x < static_cast<int>(width_); ++x)
+    for (int y = used_[1]; y < used_[3]; ++y)
+        for (int x = used_[0]; x < used_[2]; ++x)
             if (px_[(static_cast<size_t>(y) * width_ + static_cast<size_t>(x)) * 4 + 3] > 0) {
                 x0 = std::min(x0, x);
                 x1 = std::max(x1, x + 1);
@@ -756,6 +831,7 @@ Raster Canvas::readRect(int x, int y, int w, int h) const {
 }
 
 void Canvas::writeRect(const Raster& image, int dx, int dy) {
+    useAll();
     for (uint32_t row = 0; row < image.height; ++row) {
         const int64_t ty = static_cast<int64_t>(dy) + row;
         if (ty < 0 || ty >= height_) continue;

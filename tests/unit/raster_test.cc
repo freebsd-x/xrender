@@ -173,3 +173,51 @@ TEST(Raster, WhatIsntANumberIsLeftOut) {
     c.fillRect(nan, 0, 4, 4, {0, 0, 0, 255});
     for (const float v : c.pixels()) EXPECT_TRUE(std::isfinite(v));
 }
+
+// A canvas used again after clear(), and what's kept to where it was drawn on (compositing,
+// masks): as with new ones, whatever was drawn before.
+TEST(Raster, UsedAgainAsNew) {
+    uint32_t seed = 7;
+    const auto next = [&](int n) { seed = seed * 1664525u + 1013904223u; return static_cast<int>((seed >> 8) % static_cast<uint32_t>(n)); };
+    const auto draw = [&](Canvas& c, uint32_t from) {
+        seed = from;
+        for (int i = 0; i < 3; ++i) {
+            const Color color{static_cast<uint8_t>(next(256)), static_cast<uint8_t>(next(256)), static_cast<uint8_t>(next(256)), static_cast<uint8_t>(55 + next(200))};
+            c.fillRect(static_cast<float>(next(90) - 20) + 0.3f, static_cast<float>(next(60) - 20) + 0.6f, static_cast<float>(1 + next(40)), static_cast<float>(1 + next(30)), color, static_cast<float>(next(6)));
+        }
+        if (next(4) == 0) c.gaussianBlur(1.5f, 1);
+        if (next(4) == 0) c.offset(next(30) - 15, next(20) - 10);
+        if (next(5) == 0) c.put(c.cropped({5, 6, 25, 30}), next(70) - 10, next(50) - 10);
+    };
+    Canvas layer(80, 50), mask(80, 50), through(80, 50);
+    for (uint32_t k = 1; k <= 300; ++k) {
+        layer.clear();
+        mask.clear();
+        through.clear();
+        Canvas new_layer(80, 50), new_mask(80, 50), new_through(80, 50), a(80, 50), b(80, 50);
+        draw(layer, k), draw(new_layer, k);
+        draw(mask, k + 1000), draw(new_mask, k + 1000);
+        draw(through, k + 2000), draw(new_through, k + 2000);
+        mask.toMask(k % 2 == 0, k % 3 == 0 ? &through : nullptr);
+        std::vector<float> want(80 * 50);
+        for (size_t i = 0; i < want.size(); ++i) {
+            const float* p = &new_mask.pixels()[i * 4];
+            want[i] = k % 2 == 0 ? 0.2126f * p[0] + 0.7152f * p[1] + 0.0722f * p[2] : p[3];
+            if (k % 3 == 0) want[i] *= new_through.pixels()[i * 4 + 3];
+        }
+        const Canvas whole = Canvas::fromAlpha(80, 50, want);
+        ASSERT_EQ(mask.pixels(), whole.pixels()) << k;
+        draw(a, k + 3000), draw(b, k + 3000);
+        const BlendMode blend = k % 5 == 0 ? BlendMode::Multiply : BlendMode::Normal;
+        a.composite(layer, 0.8f, k % 4 ? &mask : nullptr, blend);
+        b.composite(new_layer, 0.8f, k % 4 ? &whole : nullptr, blend);
+        ASSERT_EQ(a.pixels(), b.pixels()) << k;
+        const auto x = a.covered(), y = Canvas(a).covered();
+        ASSERT_EQ(x.box, y.box);
+        if (x.box[2] > x.box[0]) {
+            Canvas back(80, 50);
+            back.put(a.cropped(x.box), x.box[0], x.box[1]);
+            ASSERT_EQ(back.pixels(), a.pixels()) << k;
+        }
+    }
+}

@@ -108,6 +108,13 @@ public:
     void composite(const Canvas& layer, CompositeOp op, const Canvas* mask = nullptr);
     // Coverage of these polygons, as a canvas whose alpha is it: for clip paths.
     static Canvas coverage(uint32_t width, uint32_t height, const Contours& contours, bool even_odd);
+    // The same into this one, which has nothing in it (see clear).
+    void cover(const Contours& contours, bool even_odd);
+    // What's drawn here as a mask, in place: its alpha what it was, or (`luminance`) how light
+    // it is; through another mask too (if any, the same size).
+    void toMask(bool luminance, const Canvas* through = nullptr);
+    // Nothing in it again, and no clip: as new, without its memory being asked for again.
+    void clear();
     // A mask from coverage values, one per pixel.
     static Canvas fromAlpha(uint32_t width, uint32_t height, const std::vector<float>& alpha);
     // The rectangle (x0, y0, x1, y1) all its alpha is in, and whether it's all of it there.
@@ -127,6 +134,12 @@ public:
     // pixels; only its alpha kept (SourceAlpha); filled with one colour; and kept only where
     // `by` covers (operator in), or only where it doesn't (out).
     void gaussianBlur(float sx, float sy);
+    // How far, in pixels, a blur of that deviation reaches.
+    [[nodiscard]] static int blurReach(float deviation);
+    // The part of it in (x0, y0)-(x1, y1), which is inside it, as a canvas; and such a part
+    // set in its place again (no blending).
+    [[nodiscard]] Canvas cropped(const std::array<int, 4>& box) const;
+    void put(const Canvas& part, int x, int y);
     void offset(int dx, int dy);
     void alphaOnly();
     void flood(Color color, float opacity);
@@ -144,6 +157,11 @@ private:
     void blendSpan(uint32_t y, uint32_t x0, uint32_t x1, const float* cover, const Paint& paint);
     uint32_t width_, height_;
     std::vector<float> px_;
+    // Nothing's outside this (x0, y0, x1, y1), all of it zero: what's put on another canvas,
+    // made a mask or cleared is only this much.
+    std::array<int, 4> used_{0, 0, 0, 0};
+    void use(int x0, int y0, int x1, int y1);
+    void useAll() { used_ = {0, 0, static_cast<int>(width_), static_cast<int>(height_)}; }
     int clip_x0_, clip_y0_, clip_x1_, clip_y1_;
 };
 
