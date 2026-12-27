@@ -4,6 +4,7 @@
 #include "xrender/display_list.h"
 #include <gtest/gtest.h>
 #include <cstring>
+#include <vector>
 
 namespace fbx::xrender {
 namespace {
@@ -65,6 +66,28 @@ TEST(DisplayListTest, ScaleOneChangesNothing) {
     dl.scaleGeometry(1.0f);
     dl.scaleGeometry(0.0f);   // (nonsense: ignored)
     EXPECT_FLOAT_EQ(at<shared::RectData>(dl, 0).width_, 30);
+}
+
+// The same image from two callers whose stacks differ: the same bytes in the list (frames
+// are compared byte for byte; the padding used to tell them apart).
+TEST(DisplayListTest, AnImageIsTheSameWhateverItsPaddingHeld) {
+    static const uint8_t pixels[4] = {};
+    const auto listWith = [](uint8_t stack) {
+        alignas(shared::ImageData) uint8_t raw[sizeof(shared::ImageData)];
+        std::memset(raw, stack, sizeof raw);
+        auto* i = reinterpret_cast<shared::ImageData*>(raw);
+        i->x_ = 1; i->y_ = 2; i->width_ = 3; i->height_ = 4;
+        i->texture_id_ = 7; i->pixel_ptr_ = pixels; i->pixel_width_ = 1; i->pixel_height_ = 1;
+        i->uv_x0_ = 0; i->uv_y0_ = 0; i->uv_x1_ = 1; i->uv_y1_ = 1; i->opacity_ = 0.5f;
+        DisplayList dl;
+        (void)dl.addCommand(CommandType::DrawImage, {raw, sizeof raw});
+        return std::vector<uint8_t>(dl.getDataBuffer().begin(), dl.getDataBuffer().end());
+    };
+    const auto a = listWith(0x00), b = listWith(0xa5);
+    EXPECT_EQ(a, b);
+    shared::ImageData kept{};
+    std::memcpy(&kept, b.data(), sizeof(kept));
+    EXPECT_EQ(kept.texture_id_, 7u); EXPECT_EQ(kept.pixel_ptr_, pixels); EXPECT_FLOAT_EQ(kept.opacity_, 0.5f);
 }
 
 }  // namespace

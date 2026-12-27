@@ -1,3 +1,4 @@
+#include <cstddef>
 #include "xrender/display_list.h"
 #include <algorithm>
 #include <cstring>
@@ -17,6 +18,18 @@ std::expected<void, std::error_code> DisplayList::addCommand(fbx::shared::Comman
         if (!data.empty()) {
             data_buffer_.resize(offset + data.size());
             std::memcpy(data_buffer_.data() + offset, data.data(), data.size());
+            // An image's record has padding (before its pointer, and at its end), which is
+            // as the caller's stack had it unless they cleared it. Frames are compared byte
+            // for byte: an image that hadn't changed was drawn again, and all around it
+            // (a web page's pictures, many times a second). Cleared here, for every caller.
+            if (type == fbx::shared::CommandType::DrawImage && data.size() == sizeof(fbx::shared::ImageData)) {
+                using I = fbx::shared::ImageData;
+                uint8_t* at = data_buffer_.data() + offset;
+                constexpr size_t gap = offsetof(I, texture_id_) + sizeof(uint32_t), ptr = offsetof(I, pixel_ptr_);
+                constexpr size_t end = offsetof(I, opacity_) + sizeof(float);
+                std::memset(at + gap, 0, ptr - gap);
+                std::memset(at + end, 0, sizeof(I) - end);
+            }
         }
         
         commands_.push_back({type, offset, static_cast<uint32_t>(data.size())});
