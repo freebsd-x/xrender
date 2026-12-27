@@ -188,3 +188,5 @@ home-color | 🏠 | ~accent-text F 12 2.8 21.5 11.8 2.5 11.8 ~accent R 5 10.5 14
 trash-color | 🗑 | ~secondary R 9.5 2 5 2.6 1 R 4 4.6 16 2.6 1 R 6 8.4 12 13.2 2 X 8.8 11 1.3 8 X 11.35 11 1.3 8 X 13.9 11 1.3 8
 snapshots-color | 🗂 | ~accent-fill R 8 2.5 14 10 2 ~accent R 5 6.5 14 10 2 ~accent-text R 2 10.5 14 10 2
 drive-color | 🖴 | ~secondary R 2 6 20 12 2.6 X 15.2 10.6 3.6 3.6 ~success d 17 12.4 1.5
+home | ⌂ | p 3.5 11.8 12 4 20.5 11.8 p 5.8 9.9 5.8 20 18.2 20 18.2 9.9 p 10 20 10 14.6 14 14.6 14 20
+more-vertical | ⋮ | d 12 5.5 1.6 d 12 12 1.6 d 12 18.5 1.6
