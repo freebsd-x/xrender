@@ -39,11 +39,12 @@ xrender_inc = include_directories(
 libxrender = static_library('xrender',
   xrender_app_srcs, xrender_icons,
   include_directories : xrender_inc,
+  link_with           : libxraster,   # (svg_engine.cc draws with it)
   dependencies        : [freetype_dep, harfbuzz_dep, fontconfig_dep, libpng_dep, libjpeg_dep, vulkan_dep, dependency('threads')],
 )
 
 xrender_dep = declare_dependency(
-  link_with           : libxrender,
+  link_with           : [libxrender, libxraster],
   include_directories : xrender_inc,
   dependencies        : [freetype_dep, harfbuzz_dep, fontconfig_dep, libpng_dep, libjpeg_dep, vulkan_dep, dependency('threads')],
 )
@@ -58,6 +59,7 @@ if gtest_dep.found()
       'tests/unit/svg_engine_test.cc',
       include_directories : xrender_inc,
       dependencies        : [gtest_dep, xrender_dep]),
+    env   : {'FBX_SOURCE' : meson.project_source_root()},
     suite : 'unit')
   # The CPU rasterizer: coverage, curves, strokes, gradients, layers.
   test('xrender raster',
