@@ -146,6 +146,24 @@ TEST(Raster, AGradientGoesFromOneColourToTheOther) {
     EXPECT_GE(at(r, 99, 0)[0], 198);
 }
 
+// From red to a blue that can't be seen. In CSS's gradients it stays red as it fades; in
+// SVG's and a canvas's it goes to blue meanwhile (the numbers are Chromium's).
+TEST(Raster, AGradientFadesOutAsCssOrAsSvgDoes) {
+    for (const bool apart : {false, true}) {
+        auto g = std::make_shared<GradientPaint>();
+        g->x2 = 100;
+        g->apart = apart;
+        g->stops = {{0, {255, 0, 0, 255}}, {1, {0, 0, 255, 0}}};
+        const Color quarter = g->at({25.5f, 0}), later = g->at({75.5f, 0});
+        EXPECT_NEAR(quarter.r, apart ? 189 : 255, 2);
+        EXPECT_NEAR(quarter.b, apart ? 64 : 0, 2);
+        EXPECT_NEAR(quarter.a, 190, 2);
+        EXPECT_NEAR(later.r, apart ? 62 : 255, 2);
+        EXPECT_NEAR(later.b, apart ? 193 : 0, 2);
+        EXPECT_NEAR(later.a, 62, 2);
+    }
+}
+
 TEST(Raster, LayersFadeBlendAndAreMasked) {
     Canvas under(4, 1), layer(4, 1);
     under.fillRect(0, 0, 4, 1, {200, 200, 200, 255});

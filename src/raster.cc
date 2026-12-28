@@ -125,7 +125,13 @@ Color GradientPaint::at(Point p) const noexcept {
     const ColorStop& s1 = stops[i];
     const float span = s1.offset - s0.offset;
     const float f = span <= 1e-9f ? 1.0f : (t - s0.offset) / span;
-    // In premultiplied colour, as CSS and SVG do it.
+    if (apart) {
+        const auto mix = [f](uint8_t from, uint8_t to) {
+            return static_cast<uint8_t>(std::lround(from + (static_cast<float>(to) - static_cast<float>(from)) * f));
+        };
+        return {mix(s0.color.r, s1.color.r), mix(s0.color.g, s1.color.g), mix(s0.color.b, s1.color.b), mix(s0.color.a, s1.color.a)};
+    }
+    // In premultiplied colour, as CSS does it.
     const Premul a = premul(s0.color, 1), b = premul(s1.color, 1);
     const float ra = a.r + (b.r - a.r) * f, ga = a.g + (b.g - a.g) * f, ba = a.b + (b.b - a.b) * f, aa = a.a + (b.a - a.a) * f;
     if (aa <= 0) return {0, 0, 0, 0};

@@ -67,6 +67,9 @@ struct GradientPaint {
     std::vector<ColorStop> stops;
     float period_start = 0, period_end = 1;   // what Repeat and Reflect repeat
     Matrix to_canvas;
+    // Between two stops, colour and opacity are mixed apart (SVG's gradients and a canvas's)
+    // rather than as premultiplied colour (CSS's, where what fades out keeps its colour).
+    bool apart = false;
     // The colour at a point in gradient coordinates.
     [[nodiscard]] Color at(Point p) const noexcept;
 };
