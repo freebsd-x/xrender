@@ -374,28 +374,8 @@ std::optional<raster::Paint> resolvePaint(const std::string& spec, const std::ve
             if (g.stops.size() == 1) { p.color = g.stops[0].color; return p; }
             auto paint = std::make_shared<raster::GradientPaint>();
             paint->x1 = g.x1; paint->y1 = g.y1; paint->x2 = g.x2; paint->y2 = g.y2;
-            // SVG mixes two stops' colours and their opacities apart; the rasterizer
-            // mixes them already multiplied (as CSS does), which darkens or lightens
-            // the way between an opaque stop and a see-through one. So the way
-            // between two such stops is laid out in steps mixed SVG's way.
-            for (size_t k = 0; k < g.stops.size(); ++k) {
-                if (k > 0) {
-                    const raster::ColorStop& from = g.stops[k - 1];
-                    const raster::ColorStop& to = g.stops[k];
-                    const bool same_colour = from.color.r == to.color.r && from.color.g == to.color.g && from.color.b == to.color.b;
-                    if (from.color.a != to.color.a && !same_colour && to.offset > from.offset) {
-                        constexpr int kSteps = 16;
-                        for (int n = 1; n < kSteps; ++n) {
-                            const float t = static_cast<float>(n) / kSteps;
-                            auto mix = [t](uint8_t x, uint8_t y) { return static_cast<uint8_t>(x + (y - x) * t + 0.5f); };
-                            paint->stops.push_back({from.offset + (to.offset - from.offset) * t,
-                                                    {mix(from.color.r, to.color.r), mix(from.color.g, to.color.g),
-                                                     mix(from.color.b, to.color.b), mix(from.color.a, to.color.a)}});
-                        }
-                    }
-                }
-                paint->stops.push_back(g.stops[k]);
-            }
+            paint->stops = g.stops;
+            paint->apart = true;   // (SVG mixes two stops' colours and their opacities apart)
             Matrix m = ctm;
             if (!g.user_space) {
                 if (box[2] <= 0 || box[3] <= 0) return std::nullopt;   // (as SVG has it: nothing)
