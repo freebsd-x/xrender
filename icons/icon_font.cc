@@ -180,10 +180,26 @@ Drawing drawing(const Icon& icon, double lit = 2.0) {
             }
             case 'k': {
                 need(3);
-                const auto cloud = [n](P p) {
-                    const P q{(p.x - n[0]) / n[2], (p.y - n[1]) / n[2]};
-                    return n[2] * std::min({dist(q, {7.2, 14}) - 4, dist(q, {12.3, 11}) - 5.2, dist(q, {17, 14.4}) - 3.6, box(q, 7.2, 13, 9.8, 5, 0)});
-                };
+                // Its outline first, then the distance to that: inside, the nearest of its puffs'
+                // edges isn't the cloud's (a heavy line had bumps where they overlap). From its
+                // middle, (12, 14), each direction leaves it once.
+                static const std::vector<P> kEdge = [] {
+                    const auto puffs = [](P q) {
+                        return std::min({dist(q, {7.2, 14}) - 4, dist(q, {12.3, 11}) - 5.2, dist(q, {17, 14.4}) - 3.6, box(q, 7.2, 13, 9.8, 5, 0)});
+                    };
+                    std::vector<P> v;
+                    for (int i = 0; i < 180; ++i) {
+                        const double a = i * 2 * std::numbers::pi / 180, c = std::cos(a), s = std::sin(a);
+                        double in = 0, out = 12;
+                        for (int k = 0; k < 40; ++k) {
+                            const double r = (in + out) / 2;
+                            (puffs({12 + r * c, 14 + r * s}) < 0 ? in : out) = r;
+                        }
+                        v.push_back({12 + in * c, 14 + in * s});
+                    }
+                    return v;
+                }();
+                const auto cloud = [n](P p) { return n[2] * polygon({(p.x - n[0]) / n[2], (p.y - n[1]) / n[2]}, kEdge); };
                 wipe([cloud](P p, double d) { return std::max(d, 1.2 + g_wipe - cloud(p)); });
                 put([cloud](P p, double d) { return std::min(d, std::abs(cloud(p)) - kHalf); });
                 break;
