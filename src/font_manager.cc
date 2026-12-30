@@ -1,4 +1,5 @@
 #include "xrender/font_manager.h"
+#include <sys/capsicum.h>
 #include <algorithm>
 #include "xrender/font_atlas.h"
 #include "xrender/text_shaper.h"
@@ -267,8 +268,9 @@ std::unique_ptr<FontFace> loadFace(const std::string& path,
         }
         // Bitmap-only and the like can't be drawn at any size.
         if (!FT_IS_SCALABLE(f->ft_face_)) return nullptr;
-    } else if (FT_New_Face(f->ft_lib_, path.c_str(), 0, &f->ft_face_)) {
-        // In a sandbox a path can't be opened; a font directory opened before it can.
+    } else if (u_int boxed = 0; (cap_getmode(&boxed) == 0 && boxed != 0) || FT_New_Face(f->ft_lib_, path.c_str(), 0, &f->ft_face_)) {
+        // In a sandbox a path can't be opened (nor is it tried: the kernel would note a
+        // refusal); a font directory opened before it can.
         f->ft_face_ = nullptr;
         if (auto bytes = readUnderRoot(path)) {
             f->memory_ = std::move(bytes);
