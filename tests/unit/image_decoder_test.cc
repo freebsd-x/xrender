@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 #include <cstdio>
+#include <fstream>
 #include <jpeglib.h>
 #include <string>
 #include <unistd.h>
@@ -140,4 +141,15 @@ TEST(ExifOrientation, ReadsBothByteOrdersAndDistrustsOffsets) {
     auto far = exif(6); far[10] = far[11] = far[12] = far[13] = 0xFF;
     EXPECT_EQ(exifOrientation(far.data(), far.size()), 1);
     EXPECT_EQ(exifOrientation(nullptr, 0), 1);
+}
+
+TEST(DecodeFile, ADrawingWhateverTheCaseOfItsEnding) {
+    for (const char* end : {".svg", ".SVG", ".Svg"}) {
+        const std::string path = "/tmp/fbx-decoder-" + std::to_string(::getpid()) + end;
+        std::ofstream(path) << R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8" fill="#f00"/></svg>)";
+        const auto r = ImageDecoder::decode(path, 8, 8);
+        ::unlink(path.c_str());
+        ASSERT_TRUE(r) << end;
+        EXPECT_EQ(r->pixels_[0], 255) << end;
+    }
 }

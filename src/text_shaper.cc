@@ -24,6 +24,18 @@ static const hb_feature_t kFeatures[] = {
 static constexpr unsigned kFeatureCount =
     static_cast<unsigned>(sizeof(kFeatures) / sizeof(kFeatures[0]));
 
+// How much of `s` there is without a last letter that isn't all there.
+static size_t wholeLetters(std::string_view s) noexcept {
+    size_t n = s.size();
+    for (size_t back = 1; back <= 3 && back <= n; ++back) {
+        const auto b = static_cast<unsigned char>(s[n - back]);
+        if ((b & 0xC0) == 0x80) continue;                      // inside one: where does it begin?
+        const size_t need = b >= 0xF0 && b < 0xF8 ? 4 : b >= 0xE0 && b < 0xF0 ? 3 : b >= 0xC0 && b < 0xE0 ? 2 : 1;
+        return need > back ? n - back : n;
+    }
+    return n;
+}
+
 // ── TextShaper ────────────────────────────────────────────────────────────────
 
 TextShaper::TextShaper() noexcept {
@@ -238,6 +250,10 @@ std::vector<TextShaper::Range> TextShaper::emojiIn(std::string_view s) noexcept 
 std::vector<ShapedGlyph>
 TextShaper::shapeText(const std::string& utf8_text, hb_font_t* primary_font, uint32_t primary_face_id,
                       hb_font_t* emoji_font, uint32_t emoji_face_id, int korean_first) noexcept {
+    // Cut to a size in bytes, as a long name is, a text can end inside its last letter: what's
+    // left of that isn't drawn (a "�" was, after many a Korean name).
+    if (const size_t whole = wholeLetters(utf8_text); whole < utf8_text.size())
+        return shapeText(utf8_text.substr(0, whole), primary_font, primary_face_id, emoji_font, emoji_face_id, korean_first);
     std::vector<Range> emoji;
     if (primary_font && emoji_font && emoji_font != primary_font && (utf8_text.find('\xF0') != utf8_text.npos || utf8_text.find('\xEF') != utf8_text.npos || utf8_text.find('\xE2') != utf8_text.npos)) {
         emoji = emojiIn(utf8_text);

@@ -9,6 +9,7 @@
 #include <jpeglib.h>   // (after cstdio: it uses FILE)
 #include <fstream>
 #include <cstring>
+#include <strings.h>
 #include <filesystem>
 #include <unordered_map>
 
@@ -33,6 +34,10 @@ std::unordered_map<std::string, std::string> g_kept;       // the other pictures
 constexpr std::size_t kCacheableBytes = 16u << 20;
 
 // By its first bytes, whatever the file is called.
+bool isSvg(const std::string& path) noexcept {              // (".SVG" too)
+    return path.size() > 4 && ::strcasecmp(path.c_str() + path.size() - 4, ".svg") == 0;
+}
+
 bool isJpeg(const std::string& path) noexcept {
     FILE* fp = std::fopen(path.c_str(), "rb");
     if (!fp) return false;
@@ -126,7 +131,7 @@ ImageData turned(const ImageData& in, int orientation) {
 
 void ImageDecoder::keep(const std::string& path, std::string bytes) noexcept {
     if (bytes.empty() || bytes.size() > 1u << 20) return;
-    (path.ends_with(".svg") ? g_svg_text : g_kept)[path] = std::move(bytes);
+    (isSvg(path) ? g_svg_text : g_kept)[path] = std::move(bytes);
 }
 
 std::expected<ImageData, std::error_code> ImageDecoder::decode(const std::string& path, uint32_t target_w, uint32_t target_h) noexcept {
@@ -141,8 +146,7 @@ std::expected<ImageData, std::error_code> ImageDecoder::decode(const std::string
         }
     }
 
-    std::filesystem::path p(path);
-    auto res = (p.extension() == ".svg") ? decodeSvg(path, target_w, target_h)
+    auto res = (isSvg(path)) ? decodeSvg(path, target_w, target_h)
              : isJpeg(path)              ? decodeJpeg(path)
                                          : decodePng(path);
     if (!res)

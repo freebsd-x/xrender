@@ -323,3 +323,20 @@ TEST(Icons, NoBareSignsInTheInterface) {
     }
     EXPECT_GT(looked, 60u);
 }
+
+// A name cut to a size in bytes ends where its last whole letter does, with no sign for the rest.
+TEST(Shaping, ALetterCutInTwoIsntDrawn) {
+    const FontFace* f = FontManager::getFace();
+    if (!f) GTEST_SKIP() << "no font";
+    const auto shape = [&](const std::string& s) { return TextShaper::getInstance().shapeText(s, f->hb_font_, f->face_id_); };
+    for (const std::string whole : {"회의록", "é", "a", "x👨"}) {
+        const auto want = shape(whole);
+        for (const std::string part : {"\xEA", "\xEA\xB0", "\xC3", "\xF0\x9F\x91"}) {
+            const auto got = shape(whole + part);
+            ASSERT_EQ(got.size(), want.size()) << whole;
+            for (size_t i = 0; i < got.size(); ++i) EXPECT_EQ(got[i].glyph_index_, want[i].glyph_index_) << whole;
+        }
+    }
+    EXPECT_TRUE(shape("\xEA\xB0").empty());
+    EXPECT_FALSE(shape("a\xB0\xB0\xB0\xB0").empty());        // (no letters at all: as before)
+}
