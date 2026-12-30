@@ -28,6 +28,7 @@ std::unordered_map<std::string, CachedImage> g_decode_cache;
 // The text of each drawing read: a sandboxed app can't open it again when the display's
 // scale changes and it's to be drawn larger.
 std::unordered_map<std::string, std::string> g_svg_text;
+std::unordered_map<std::string, std::string> g_kept;       // the other pictures given (keep())
 // A bigger one (a photo: a wallpaper, seldom decoded twice) isn't kept.
 constexpr std::size_t kCacheableBytes = 16u << 20;
 
@@ -123,6 +124,11 @@ ImageData turned(const ImageData& in, int orientation) {
 }
 } // namespace
 
+void ImageDecoder::keep(const std::string& path, std::string bytes) noexcept {
+    if (bytes.empty() || bytes.size() > 1u << 20) return;
+    (path.ends_with(".svg") ? g_svg_text : g_kept)[path] = std::move(bytes);
+}
+
 std::expected<ImageData, std::error_code> ImageDecoder::decode(const std::string& path, uint32_t target_w, uint32_t target_h) noexcept {
     const std::string key = path + '|' + std::to_string(target_w) + 'x' + std::to_string(target_h);
 
@@ -139,6 +145,8 @@ std::expected<ImageData, std::error_code> ImageDecoder::decode(const std::string
     auto res = (p.extension() == ".svg") ? decodeSvg(path, target_w, target_h)
              : isJpeg(path)              ? decodeJpeg(path)
                                          : decodePng(path);
+    if (!res)
+        if (const auto kept = g_kept.find(path); kept != g_kept.end()) return decodeBytes(kept->second);
     if (res && !ec && res->pixels_.size() <= kCacheableBytes) {
         g_decode_cache[key] = CachedImage{mtime, res.value()};
     }

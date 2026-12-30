@@ -17,6 +17,8 @@ struct ImageData {
 class ImageDecoder {
 public:
     static std::expected<ImageData, std::error_code> decode(const std::string& path, uint32_t target_w = 64, uint32_t target_h = 64) noexcept;
+    // A picture's file, read by the caller: decode() uses it when the path can't be opened, as in a sandbox.
+    static void keep(const std::string& path, std::string bytes) noexcept;
     static std::expected<ImageData, std::error_code> decodePng(const std::string& path) noexcept;
     // A PNG or a JPEG already read (one the caller may open and another process may not):
     // by its first bytes.
